@@ -27,6 +27,11 @@ inspector = []
 rawdb = ["dep:ureq", "dep:percent-encoding", "dep:fs4"]
 # Test all rawdb samples against the snapshots in data/testdata/rawdb (downloads ~100 GiB)
 rawdb-tests = ["rawdb"]
+# Nikon High Efficiency (HE/HE*) NEF decoding through a JPEG XS decoder.
+# Off by default: JPEG XS is covered by a patent pool that licenses
+# decoders per copy, so a build that ships to others may not want it.
+# Without it an HE file fails with the same error as before.
+jpegxs = []
 
 [dependencies]
 backtrace = "0.3"
