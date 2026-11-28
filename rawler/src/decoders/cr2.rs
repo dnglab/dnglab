@@ -52,6 +52,7 @@ use super::WellKnownIFD;
 use super::WhiteLevel;
 use super::dcr::kodak_blacklevel;
 use super::dcr::kodak_wb;
+use super::dynamic_image_from_jpeg_interchange_format;
 use super::makernotes;
 use super::tiff_ifd;
 use std::sync::Arc;
@@ -306,7 +307,21 @@ impl<'a> Decoder for Cr2Decoder<'a> {
     Ok(self.xpacket.clone())
   }
 
-  fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+  /// The small thumbnail JPEG (160x120) of IFD1
+  fn thumbnail_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    match self.tiff.chains().get(1) {
+      Some(ifd) if ifd.has_entry(ExifTag::JPEGInterchangeFormat) && ifd.has_entry(ExifTag::JPEGInterchangeFormatLength) => {
+        Ok(Some(dynamic_image_from_jpeg_interchange_format(ifd, file)?))
+      }
+      _ => Ok(None),
+    }
+  }
+
+  /// The full resolution image of IFD0
+  fn full_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if params.image_index != 0 {
       return Ok(None);
     }
@@ -331,6 +346,12 @@ impl<'a> Decoder for Cr2Decoder<'a> {
       let img = image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg).map_err(|err| decoder_error!("Failed to read JPEG image: {:?}", err))?;
       Ok(Some(img))
     }
+  }
+
+  /// The full resolution image of IFD0. The small RGB image of IFD2 in
+  /// newer files is smaller than the DNG preview, so it is not used.
+  fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    self.full_image(file, params)
   }
 
   fn ifd(&self, _file: &RawSource, _params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {

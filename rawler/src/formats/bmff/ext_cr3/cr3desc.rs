@@ -14,8 +14,9 @@ use super::{
   thmb::ThmbBox,
 };
 use crate::formats::bmff::{free::FreeBox, skip::SkipBox};
+use log::warn;
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, SeekFrom};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cr3DescBox {
@@ -79,7 +80,13 @@ impl<R: Read + Seek> ReadBox<&mut R> for Cr3DescBox {
           let _ignore = Some(CnopBox::read_box(&mut reader, header)?);
         }
         ThmbBox::TYP => {
-          thmb = Some(ThmbBox::read_box(&mut reader, header)?);
+          // A corrupt thumbnail must not make the raw data unreadable
+          let end = header.end_offset();
+          thmb = Some(ThmbBox::read_box(&mut reader, header.clone()).or_else(|err| {
+            warn!("Ignoring the CR3 thumbnail: {}", err);
+            reader.seek(SeekFrom::Start(end))?;
+            Ok::<_, BmffError>(ThmbBox { header, ..Default::default() })
+          })?);
         }
         SkipBox::TYP => {
           let _ignore = SkipBox::read_box(&mut reader, header)?;

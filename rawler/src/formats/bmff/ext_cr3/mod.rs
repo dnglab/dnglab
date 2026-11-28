@@ -19,4 +19,5 @@ pub mod ctmd;
 pub mod hevc;
 pub mod iad1;
 pub mod jpeg;
+pub mod prvw;
 pub mod thmb;
