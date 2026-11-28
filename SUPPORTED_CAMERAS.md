@@ -829,6 +829,7 @@
 |SONY                                | ILME-FX3                                | ✅ Yes | all |  |
 |SONY                                | ILME-FX30                               | ✅ Yes | all |  |
 |SONY                                | ILME-FX3A                               | ✅ Yes | all |  |
+|SONY                                | ILX-LR1                                 | ✅ Yes | all |  |
 |SONY                                | NEX-3                                   | ✅ Yes | all |  |
 |SONY                                | NEX-3N                                  | ✅ Yes | all |  |
 |SONY                                | NEX-5                                   | ✅ Yes | all |  |
