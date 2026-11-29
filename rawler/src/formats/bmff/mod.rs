@@ -8,7 +8,7 @@ use std::{
 };
 
 use byteorder::{BigEndian, ReadBytesExt};
-use log::debug;
+use log::{debug, warn};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
@@ -41,7 +41,7 @@ use moov::MoovBox;
 use uuid::Uuid;
 use vendor::VendorBox;
 
-use self::ext_cr3::cr3xpacket::Cr3XpacketBox;
+use self::ext_cr3::{cr3xpacket::Cr3XpacketBox, prvw::Cr3PreviewBox};
 
 type BoxUuid = Uuid;
 
@@ -181,6 +181,8 @@ pub struct FileBox {
   pub mdat: MdatBox,
   pub vendor: Vec<VendorBox>,
   pub cr3xpacket: Option<Cr3XpacketBox>,
+  /// UUID box eaf42b5e-1c98-4b88-b9fb-b7dc406e4d16 with the CR3 preview JPEG
+  pub cr3preview: Option<Cr3PreviewBox>,
 }
 
 impl FileBox {
@@ -193,6 +195,7 @@ impl FileBox {
     let mut mdat = None;
     let mut vendors = Vec::new();
     let mut cr3xpacket = None;
+    let mut cr3preview = None;
 
     while current < size {
       // get box?
@@ -218,6 +221,16 @@ impl FileBox {
           if let Some(uuid) = header.uuid {
             if uuid == Uuid::from_bytes(Cr3XpacketBox::UUID) {
               cr3xpacket = Some(Cr3XpacketBox::read_box(&mut file, header)?);
+            } else if uuid == Uuid::from_bytes(Cr3PreviewBox::UUID) {
+              // A corrupt preview must not make the raw data unreadable
+              let end = header.end_offset();
+              match Cr3PreviewBox::read_box(&mut file, header) {
+                Ok(preview) => cr3preview = Some(preview),
+                Err(err) => {
+                  warn!("Ignoring the CR3 preview box: {}", err);
+                  file.seek(SeekFrom::Start(end))?;
+                }
+              }
             } else {
               debug!("Vendor box found in filebox: {:?}", header.typ);
               let vendor = VendorBox::read_box(&mut file, header)?;
@@ -244,6 +257,7 @@ impl FileBox {
       mdat: mdat.ok_or_else(|| BmffError::Parse("mdat box not found, corrupt file?".into()))?,
       vendor: vendors,
       cr3xpacket,
+      cr3preview,
     })
   }
 }

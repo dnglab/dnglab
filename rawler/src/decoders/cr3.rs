@@ -425,10 +425,25 @@ impl<'a> Decoder for Cr3Decoder<'a> {
     self.camera.supported().map(|_| ())
   }
 
-  /// Extract preview image embedded in CR3
-  fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+  /// The small thumbnail JPEG (160x120) of the THMB box
+  fn thumbnail_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if rawler_ignore_previews() {
-      return Err(RawlerError::decoder_failed("Unable to extract preview image"));
+      return Ok(None);
+    }
+    // There is one thumbnail per file, roll files have none for the other images
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    match self.bmff.filebox.moov.cr3desc.as_ref().map(|desc| &desc.thmb) {
+      Some(thmb) if thmb.jpeg_len > 0 => load_embedded_jpeg(file, thmb.jpeg_offset, thmb.jpeg_len as u64, "THMB thumbnail"),
+      _ => Ok(None),
+    }
+  }
+
+  /// The full size JPEG of the preview trak
+  fn full_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    if rawler_ignore_previews() {
+      return Ok(None);
     }
 
     let sample_idx = params.image_index;
@@ -454,24 +469,34 @@ impl<'a> Decoder for Cr3Decoder<'a> {
       .ok_or_else(|| decoder_error!("CR3 preview sample {} not found in trak {}", sample_idx, preview_trak_id))?;
 
     debug!(
-      "JPEG preview trak: {}, sample_idx: {}, mdat offset: {}, len: {}",
+      "JPEG full image trak: {}, sample_idx: {}, mdat offset: {}, len: {}",
       preview_trak_id, sample_idx, offset, size
     );
 
-    let buf = file
-      .subview(offset as u64, size as u64)
-      .map_err(|e| RawlerError::with_io_error("CR3: failed to read full image data", file.path(), e))?;
+    load_embedded_jpeg(
+      file,
+      offset as u64,
+      size as u64,
+      &format!("preview trak {} sample {}", preview_trak_id, sample_idx),
+    )
+  }
 
-    match image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg) {
-      Ok(img) => Ok(Some(img)),
-      Err(e) => {
-        warn!(
-          "CR3 preview trak {} sample {} contains no JPEG preview, is it PQ/HEIF? Error: {}",
-          preview_trak_id, sample_idx, e
-        );
-        Ok(None)
+  /// The preview JPEG (1620 pixels wide for most cameras) of the PRVW box,
+  /// the full size JPEG if there is none
+  fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    if rawler_ignore_previews() {
+      return Err(RawlerError::decoder_failed("Unable to extract preview image"));
+    }
+    // There is one PRVW box per file, roll files have only the full size
+    // JPEG for the other images
+    if params.image_index == 0 {
+      if let Some(prvw) = self.bmff.filebox.cr3preview.as_ref().and_then(|preview| preview.prvw.as_ref()) {
+        if let Some(img) = load_embedded_jpeg(file, prvw.jpeg_offset, prvw.jpeg_len as u64, "PRVW preview")? {
+          return Ok(Some(img));
+        }
       }
     }
+    self.full_image(file, params)
   }
 
   fn ifd(&self, file: &RawSource, params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
@@ -667,6 +692,20 @@ impl<'a> Cr3Decoder<'a> {
         .map(|index| index as usize)
     } else {
       None
+    }
+  }
+}
+
+/// Decode an embedded JPEG, `None` if it is no JPEG, like the HEIF previews of HDR PQ files
+fn load_embedded_jpeg(file: &RawSource, offset: u64, len: u64, what: &str) -> Result<Option<DynamicImage>> {
+  let buf = file
+    .subview(offset, len)
+    .map_err(|e| RawlerError::with_io_error(format!("CR3: failed to read {}", what), file.path(), e))?;
+  match image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg) {
+    Ok(img) => Ok(Some(img)),
+    Err(e) => {
+      warn!("CR3 {} contains no JPEG image, is it PQ/HEIF? Error: {}", what, e);
+      Ok(None)
     }
   }
 }
