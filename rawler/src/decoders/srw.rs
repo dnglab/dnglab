@@ -9,6 +9,9 @@ use crate::alloc_image;
 use crate::analyze::FormatDump;
 use crate::bits::LEu32;
 use crate::bits::clampbits;
+use crate::cfa::CFA;
+use crate::cfa::CFA_COLOR_B;
+use crate::cfa::CFA_COLOR_R;
 use crate::decompressors::packed::decompress_12be;
 use crate::decompressors::packed::decompress_12le;
 use crate::decompressors::packed::decompress_12le_unpacked;
@@ -16,6 +19,7 @@ use crate::decompressors::packed::decompress_14le_unpacked;
 use crate::exif::Exif;
 use crate::formats::tiff::GenericTiffReader;
 use crate::formats::tiff::IFD;
+use crate::formats::tiff::Value;
 use crate::formats::tiff::ifd::OffsetMode;
 use crate::formats::tiff::reader::TiffReader;
 use crate::lens::LensDescription;
@@ -28,6 +32,7 @@ use crate::rawsource::RawSource;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
+use super::Camera;
 use super::CameraLookup;
 use super::Decoder;
 use super::FormatHint;
@@ -113,7 +118,7 @@ impl<'a> Decoder for SrwDecoder<'a> {
       }
     };
     let cpp = 1;
-    ok_cfa_image_with_blacklevels(camera.clone(), cpp, self.get_wb()?, self.get_blacklevel()?, image, dummy)
+    ok_cfa_image_with_blacklevels(camera.clone(), cpp, self.get_wb()?, self.get_blacklevel(camera), image, dummy)
   }
 
   fn check_supported(&self) -> Result<()> {
@@ -491,26 +496,55 @@ impl<'a> SrwDecoder<'a> {
     }
   }
 
-  /// Extract blacklevel
-  /// Ironically, the data is already black level subtracted, but the
-  /// WB coeffs are not. So we can return 0 here. The black level
-  /// is subtracted in the get_wb() function.
-  fn get_blacklevel(&self) -> Result<[u32; 4]> {
-    Ok([0, 0, 0, 0])
-    /*
-     let rggb_blacks = fetch_tiff_tag!(self.makernote, SrwMakernote::SrwRGGBBlacks);
-     if rggb_blacks.count() != 4 {
-       Err(RawlerError::General("SRW: RGGB Blacks don't have 4 elements".to_string()))
-     } else {
-       Ok([
-         rggb_blacks.force_u16(0),
-         rggb_blacks.force_u16(1),
-         rggb_blacks.force_u16(2),
-         rggb_blacks.force_u16(3),
-       ])
-     }
-    */
+  /// Extract blacklevel, in the order of the CFA pattern
+  /// The RGGB blacks in the makernote are offset by the first four values
+  /// of the encryption key. For most models the difference is 0, their data
+  /// is already black level subtracted. The NX1 and NX500 store the black
+  /// level in the data (128 for 14 bit and 32 for 12 bit). Without both
+  /// tags, or with a negative difference, we return 0 as before.
+  fn get_blacklevel(&self, camera: &Camera) -> [u32; 4] {
+    let blacks = self.makernote.get_entry(SrwMakernote::SrwRGGBBlacks);
+    let key = self.makernote.get_entry(SrwMakernote::EncryptionKey);
+    match (blacks, key) {
+      (Some(blacks), Some(key)) => match rggb_blacklevel(&blacks.value, &key.value) {
+        Some(rggb) => rggb_to_cfa(rggb, &camera.cfa),
+        None => {
+          warn!("SRW: invalid black levels in makernote, assuming 0");
+          [0; 4]
+        }
+      },
+      _ => [0; 4],
+    }
   }
+}
+
+/// RGGB black levels from the makernote blacks minus the encryption key
+fn rggb_blacklevel(blacks: &Value, key: &Value) -> Option<[u32; 4]> {
+  let mut levels = [0; 4];
+  for (i, level) in levels.iter_mut().enumerate() {
+    let black = blacks.get_i64(i).ok()??;
+    let key = key.get_i64(i).ok()??;
+    *level = u32::try_from(black.checked_sub(key)?).ok()?;
+  }
+  Some(levels)
+}
+
+/// Reorder RGGB levels to the 2x2 CFA pattern, the first green
+/// in the pattern gets the first green level.
+fn rggb_to_cfa(rggb: [u32; 4], cfa: &CFA) -> [u32; 4] {
+  let mut levels = [0; 4];
+  let mut greens = 0;
+  for (i, level) in levels.iter_mut().enumerate() {
+    *level = match cfa.color_at(i / 2, i % 2) {
+      CFA_COLOR_R => rggb[0],
+      CFA_COLOR_B => rggb[3],
+      _ => {
+        greens += 1;
+        if greens == 1 { rggb[1] } else { rggb[2] }
+      }
+    };
+  }
+  levels
 }
 
 crate::tags::tiff_tag_enum!(SrwMakernote);
@@ -520,6 +554,48 @@ crate::tags::tiff_tag_enum!(SrwMakernote);
 #[repr(u16)]
 pub enum SrwMakernote {
   LensModel = 0xA003,
+  EncryptionKey = 0xA020,
   SrwRGGBLevels = 0xA021,
   SrwRGGBBlacks = 0xA028,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const KEY: [u32; 11] = [305, 72, 737, 456, 282, 307, 519, 724, 13, 505, 193];
+
+  fn key() -> Value {
+    Value::Long(KEY.to_vec())
+  }
+
+  #[test]
+  fn blacklevel_is_blacks_minus_key() {
+    // NX1 and NX500, 14 bit
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![433, 200, 865, 584]), &key()), Some([128; 4]));
+    // NX500, 12 bit
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![337, 104, 769, 488]), &key()), Some([32; 4]));
+    // NX300, NX30, NX1000 and NX mini, black level already subtracted
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![305, 72, 737, 456]), &key()), Some([0; 4]));
+  }
+
+  #[test]
+  fn blacklevel_rejects_invalid_tags() {
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![304, 72, 737, 456]), &key()), None);
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![-1, 72, 737, 456]), &key()), None);
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![433, 200, 865]), &key()), None);
+    assert_eq!(rggb_blacklevel(&Value::SLong(vec![433, 200, 865, 584]), &Value::Long(vec![305, 72])), None);
+    assert_eq!(
+      rggb_blacklevel(&Value::SLong(vec![433, 200, 865, 584]), &Value::Ascii(Default::default())),
+      None
+    );
+  }
+
+  #[test]
+  fn blacklevel_follows_cfa() {
+    let rggb = [1, 2, 3, 4];
+    assert_eq!(rggb_to_cfa(rggb, &CFA::new("RGGB")), [1, 2, 3, 4]);
+    assert_eq!(rggb_to_cfa(rggb, &CFA::new("GRBG")), [2, 1, 4, 3]);
+    assert_eq!(rggb_to_cfa(rggb, &CFA::new("BGGR")), [4, 2, 3, 1]);
+  }
 }
