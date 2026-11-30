@@ -53,7 +53,19 @@ pub struct SrwDecoder<'a> {
 
 impl<'a> SrwDecoder<'a> {
   pub fn new(file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<SrwDecoder<'a>> {
-    let camera = rawloader.lookup_camera(tiff.root_ifd())?;
+    // The NX1 and NX500 record 12 or 14 bit data, their white level depends
+    // on the bit depth. Models without such modes use the base definition.
+    let bps = tiff
+      .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
+      .and_then(|raw| raw.get_entry(TiffCommonTag::BitsPerSample))
+      .map(|bps| bps.force_u32(0));
+    let mut camera = match bps {
+      Some(bps) => rawloader.lookup_camera_with_mode(tiff.root_ifd(), &format!("{}bit", bps))?,
+      None => rawloader.lookup_camera(tiff.root_ifd())?,
+    };
+    if camera.supported().is_err() {
+      camera = rawloader.lookup_camera(tiff.root_ifd())?;
+    }
 
     let makernote = if let Some(exif) = tiff.find_first_ifd_with_tag(ExifTag::MakerNotes) {
       exif.parse_makernote(&mut file.reader(), OffsetMode::RelativeToIFD, &[])?
@@ -589,6 +601,17 @@ mod tests {
       rggb_blacklevel(&Value::SLong(vec![433, 200, 865, 584]), &Value::Ascii(Default::default())),
       None
     );
+  }
+
+  #[test]
+  fn whitelevel_follows_bit_depth() {
+    let loader = crate::global_loader();
+    for model in ["NX1", "NX500"] {
+      for (mode, white) in [("12bit", 4095), ("14bit", 16100)] {
+        let camera = loader.check_supported_with_everything("SAMSUNG", model, mode).expect("camera mode");
+        assert_eq!(camera.whitelevel, Some(vec![white]), "{} {}", model, mode);
+      }
+    }
   }
 
   #[test]
