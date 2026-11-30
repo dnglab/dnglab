@@ -1,3 +1,4 @@
+use image::DynamicImage;
 use log::warn;
 use std::cmp;
 
@@ -138,6 +139,29 @@ impl<'a> Decoder for SrwDecoder<'a> {
 
   fn check_supported(&self) -> Result<()> {
     self.camera.supported().map(|_| ())
+  }
+
+  /// The small JPEG thumbnail in the SubIFD of the second IFD
+  fn thumbnail_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    let streams = self.jpeg_streams();
+    match streams.first() {
+      Some(&(offset, len)) if streams.len() > 1 => decode_jpeg(file, offset, len),
+      _ => Ok(None),
+    }
+  }
+
+  /// The full size JPEG preview in the first SubIFD of the root IFD
+  fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    if params.image_index != 0 {
+      return Ok(None);
+    }
+    match self.jpeg_streams().last() {
+      Some(&(offset, len)) => decode_jpeg(file, offset, len),
+      None => Ok(None),
+    }
   }
 
   fn format_dump(&self) -> FormatDump {
@@ -526,6 +550,22 @@ impl<'a> SrwDecoder<'a> {
     Ok(out)
   }
 
+  /// Offset and length of the embedded JPEG streams, smallest first
+  fn jpeg_streams(&self) -> Vec<(u32, u32)> {
+    let mut streams: Vec<(u32, u32)> = self
+      .tiff
+      .find_ifds_with_filter(|ifd| ifd.has_entry(ExifTag::JPEGInterchangeFormat) && ifd.has_entry(ExifTag::JPEGInterchangeFormatLength))
+      .iter()
+      .filter_map(|ifd| {
+        let offset = ifd.get_entry(ExifTag::JPEGInterchangeFormat)?.value.get_u32(0).ok()??;
+        let len = ifd.get_entry(ExifTag::JPEGInterchangeFormatLength)?.value.get_u32(0).ok()??;
+        (offset > 0 && len > 0).then_some((offset, len))
+      })
+      .collect();
+    streams.sort_by_key(|&(_, len)| len);
+    streams
+  }
+
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
     if let Some(lens_id) = self.makernote.get_entry(SrwMakernote::LensModel) {
@@ -575,6 +615,27 @@ impl<'a> SrwDecoder<'a> {
   }
 }
 
+/// The JPEG stream at `offset`, `None` if it is outside of the file
+fn embedded_jpeg(file: &RawSource, offset: u32, len: u32) -> Option<&[u8]> {
+  match file.subview(offset as u64, len as u64) {
+    Ok(buf) => Some(buf),
+    Err(err) => {
+      warn!("SRW: JPEG at {}, len {} is out of the file: {}", offset, len, err);
+      None
+    }
+  }
+}
+
+fn decode_jpeg(file: &RawSource, offset: u32, len: u32) -> Result<Option<DynamicImage>> {
+  match embedded_jpeg(file, offset, len) {
+    Some(buf) => {
+      let img = image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg).map_err(|err| decoder_error!("Failed to read JPEG: {:?}", err))?;
+      Ok(Some(img))
+    }
+    None => Ok(None),
+  }
+}
+
 crate::tags::tiff_tag_enum!(SrwMakernote);
 
 #[allow(non_camel_case_types)]
@@ -604,5 +665,16 @@ mod tests {
   fn srw2_and_srw3_of_empty_images() {
     let _ = SrwDecoder::decode_srw2(&[0; 64], 0, 2, false);
     let _ = SrwDecoder::decode_srw3(&[0; 64], 0, 2, false);
+  }
+
+  #[test]
+  fn embedded_jpeg_stays_inside_the_file() {
+    let file = RawSource::new_from_slice(&[0_u8; 100]);
+    assert_eq!(embedded_jpeg(&file, 10, 90).map(<[u8]>::len), Some(90));
+    assert!(embedded_jpeg(&file, 10, 91).is_none());
+    assert!(embedded_jpeg(&file, 100, 1).is_none());
+    assert!(embedded_jpeg(&file, u32::MAX, u32::MAX).is_none());
+    assert!(matches!(decode_jpeg(&file, 101, 1), Ok(None)));
+    assert!(decode_jpeg(&file, 0, 10).is_err());
   }
 }
