@@ -385,7 +385,7 @@ impl From<ByteStreamError> for RawlerError {
 impl From<pixarray::AllocError> for RawlerError {
   #[cold]
   fn from(err: pixarray::AllocError) -> Self {
-    Self::decoder_failed(err.to_string())
+    Self::decoder_failed("Failed to allocate the image").context(err)
   }
 }
 

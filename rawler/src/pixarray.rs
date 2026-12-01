@@ -36,6 +36,7 @@ impl SubPixel for f32 {
 /// The memory for an image can't be allocated, e.g. because its size from a
 /// damaged file is far too large
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AllocError {
   pub width: usize,
   pub height: usize,
@@ -43,13 +44,14 @@ pub struct AllocError {
 
 impl std::fmt::Display for AllocError {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(f, "Can't allocate an image of {}x{} pixels", self.width, self.height)
+    write!(f, "no memory for an image of {}x{} pixels", self.width, self.height)
   }
 }
 
 impl std::error::Error for AllocError {}
 
 impl From<AllocError> for String {
+  #[cold]
   fn from(err: AllocError) -> Self {
     err.to_string()
   }
@@ -101,6 +103,7 @@ where
     let len = width.checked_mul(height).ok_or(err)?;
     // Only find out whether the allocation succeeds: `vec!` below gets
     // zeroed memory without writing it, which filling this one would do.
+    // (Memory that another thread takes in between still aborts.)
     Vec::<T>::new().try_reserve_exact(len).map_err(|_| err)?;
     Ok(Self::new(width, height))
   }
@@ -1538,9 +1541,9 @@ macro_rules! alloc_image_plain_typed {
     //   panic!("rawler: surely there's no such thing as a >500MP or >50000 px wide/tall image!");
     // }
     if $dummy {
-      $crate::pixarray::Pix2D::<T>::new_uninit($width, $height)
+      $crate::pixarray::Pix2D::<$T>::new_uninit($width, $height)
     } else {
-      $crate::pixarray::Pix2D::<T>::new($width, $height)
+      $crate::pixarray::Pix2D::<$T>::new($width, $height)
     }
   }};
 }
@@ -1610,11 +1613,13 @@ mod tests {
     assert_eq!((image.dim(), image.data), (Dim2::new(3, 2), vec![0; 6]));
   }
 
+  #[cfg(target_pointer_width = "64")]
   fn alloc_ok(width: usize, height: usize, dummy: bool) -> crate::Result<PixU16> {
     let image = alloc_image_ok!(width, height, dummy);
     Ok(image)
   }
 
+  #[cfg(target_pointer_width = "64")]
   fn alloc_typed_ok(width: usize, height: usize, dummy: bool) -> std::result::Result<Pix2D<f32>, String> {
     let image = alloc_image_typed_ok!(f32, width, height, dummy);
     Ok(image)
@@ -1624,7 +1629,10 @@ mod tests {
   #[cfg(target_pointer_width = "64")]
   fn alloc_macros_return_an_error_for_a_damaged_size() {
     let err = alloc_ok(HUGE.0, HUGE.1, false).err().map(|err| err.to_string());
-    assert_eq!(err.as_deref(), Some("Can't allocate an image of 4294967296x2147483648 pixels"));
+    assert_eq!(
+      err.as_deref(),
+      Some("Failed to allocate the image: no memory for an image of 4294967296x2147483648 pixels")
+    );
     assert!(alloc_typed_ok(HUGE.0, HUGE.1, false).is_err());
     assert!(!alloc_ok(HUGE.0, HUGE.1, true).unwrap().is_initialized());
     assert_eq!(alloc_typed_ok(2, 2, false).unwrap().data, vec![0.0; 4]);
