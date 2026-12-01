@@ -382,6 +382,13 @@ impl From<ByteStreamError> for RawlerError {
   }
 }
 
+impl From<pixarray::AllocError> for RawlerError {
+  #[cold]
+  fn from(err: pixarray::AllocError) -> Self {
+    Self::decoder_failed(err.to_string())
+  }
+}
+
 /// Take a path to a raw file and return a decoded image or an error
 ///
 /// # Example
