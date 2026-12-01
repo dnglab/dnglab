@@ -72,8 +72,10 @@ where
     }
   }
 
+  /// An image of the given size without pixel data, for dummy decodes. It
+  /// allocates nothing, so a size from a damaged file can't exhaust memory.
   pub fn new_uninit(width: usize, height: usize) -> Self {
-    let data = Vec::with_capacity(width * height);
+    let data = Vec::new();
     Self {
       data,
       width,
@@ -1546,6 +1548,14 @@ macro_rules! alloc_image_typed_ok {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn uninit_image_allocates_nothing() {
+    // A size from a damaged file: allocating it would abort the process
+    let image = PixU16::new_uninit(0xFF_FFFF, 0xFF_FFFF);
+    assert_eq!((image.dim(), image.is_initialized()), (Dim2::new(0xFF_FFFF, 0xFF_FFFF), false));
+    assert_eq!(image.data.capacity(), 0);
+  }
 
   #[test]
   fn deinterleave_rows_uneven_fields() {
