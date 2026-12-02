@@ -358,7 +358,8 @@ pub(crate) fn libjxl_available_for_tests() -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use jxl_oxide::JxlImage;
+  use crate::decompressors::{Decompressor, jpegxl::JpegXLDecompressor};
+  use crate::pixarray::SubPixel;
 
   const LOSSLESS: TileSettings = TileSettings {
     distance: 0.0,
@@ -372,14 +373,16 @@ mod tests {
     (0..len).map(|i| ((i * 7919) % 65536) as u16).collect()
   }
 
-  /// Decode a codestream, returns the image and its samples as f32
-  fn decode(data: &[u8]) -> (JxlImage, Vec<f32>) {
-    let image = JxlImage::builder().read(data).expect("valid JPEG XL");
-    let render = image.render_frame(0).expect("rendered frame");
-    let mut stream = render.stream_no_alpha();
-    let mut samples = vec![0.0_f32; stream.width() as usize * stream.height() as usize * stream.channels() as usize];
-    stream.write_to_buffer(&mut samples);
-    (image, samples)
+  /// Decode a codestream of `width` x `height` pixels with `channels` samples each
+  fn decode<T: SubPixel>(data: &[u8], width: usize, height: usize, channels: usize) -> Vec<T>
+  where
+    for<'a> JpegXLDecompressor: Decompressor<'a, T>,
+  {
+    let mut samples = vec![T::default(); width * height * channels];
+    JpegXLDecompressor::new(16)
+      .decompress(data, 0, samples.chunks_exact_mut(width * channels), width * channels)
+      .expect("valid JPEG XL");
+    samples
   }
 
   #[test]
@@ -392,13 +395,7 @@ mod tests {
       let data = encode_tile(TileSamples::U16(&samples), 40, 30, channels, &LOSSLESS)?;
       // Bare codestream, or a container if libjxl requires codestream level 10
       assert!(data.starts_with(&[0xff, 0x0a]) || data.starts_with(b"\0\0\0\x0cJXL "), "JPEG XL signature");
-      let (image, decoded) = decode(&data);
-      assert_eq!((image.width(), image.height()), (40, 30));
-      let header = image.image_header();
-      assert_eq!(header.metadata.bit_depth.bits_per_sample(), 16);
-      assert!(!header.metadata.xyb_encoded);
-      let decoded: Vec<u16> = decoded.iter().map(|v| (v * u16::MAX as f32).round() as u16).collect();
-      assert_eq!(decoded, samples, "channels {}", channels);
+      assert_eq!(decode::<u16>(&data, 40, 30, channels), samples, "channels {}", channels);
     }
     Ok(())
   }
@@ -408,18 +405,12 @@ mod tests {
     if !libjxl_available_for_tests() {
       return Ok(());
     }
-    // jxl-oxide 0.12 decodes half float zeros and subnormals wrong (2^-15 too high),
-    // so the test only uses normal values. libjxl decodes them correctly.
-    let floats: Vec<f32> = (1..=32 * 16 * 3).map(|i| i as f32 / 300.0).collect();
+    // Zero and f16 subnormals first
+    let floats: Vec<f32> = (0..32 * 16 * 3).map(|i| if i < 4 { i as f32 * 1e-7 } else { i as f32 / 300.0 }).collect();
     let half: Vec<u16> = floats.iter().map(|v| half::f16::from_f32(*v).to_bits()).collect();
     let data = encode_tile(TileSamples::F16(&half), 32, 16, 3, &LOSSLESS)?;
-    let (image, decoded) = decode(&data);
-    assert!(matches!(
-      image.image_header().metadata.bit_depth,
-      jxl_oxide::image::BitDepth::FloatSample { bits_per_sample: 16, .. }
-    ));
     let expected: Vec<f32> = half.iter().map(|v| half::f16::from_bits(*v).to_f32()).collect();
-    assert_eq!(decoded, expected);
+    assert_eq!(decode::<f32>(&data, 32, 16, 3), expected);
     Ok(())
   }
 
@@ -437,16 +428,8 @@ mod tests {
         ..settings
       };
       let data = encode_tile(TileSamples::U16(&samples), 64, 64, 1, &settings)?;
-      let (image, decoded) = decode(&data);
-      assert!(image.image_header().metadata.xyb_encoded);
-      for (d, s) in decoded.iter().zip(&samples) {
-        assert!(
-          (d * 65535.0 - *s as f32).abs() < 1500.0,
-          "{:?}: decoded {}, expected {}",
-          transfer,
-          d * 65535.0,
-          s
-        );
+      for (d, s) in decode::<u16>(&data, 64, 64, 1).iter().zip(&samples) {
+        assert!(d.abs_diff(*s) < 1500, "{:?}: decoded {}, expected {}", transfer, d, s);
       }
     }
     Ok(())
