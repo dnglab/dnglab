@@ -3393,6 +3393,13 @@ mod sony {
   mod ilme_fx30_raw_modes {
     super::super::rawdb_test_file!("Sony", "ILME-FX30", ilme_fx30_iso_125_arw, "raw_modes/ILME-FX30_ISO_125.ARW");
   }
+  mod ilx_lr1_raw_modes {
+    super::super::rawdb_test_file!("Sony", "ILX-LR1", ilx_lr1_iso_100_compressed_arw, "raw_modes/ILX-LR1_ISO_100_Compressed.ARW");
+    super::super::rawdb_test_file!("Sony", "ILX-LR1", ilx_lr1_iso_100_lossless_l_arw, "raw_modes/ILX-LR1_ISO_100_Lossless_L.ARW");
+    super::super::rawdb_test_file!("Sony", "ILX-LR1", ilx_lr1_iso_100_lossless_m_arw, "raw_modes/ILX-LR1_ISO_100_Lossless_M.ARW");
+    super::super::rawdb_test_file!("Sony", "ILX-LR1", ilx_lr1_iso_100_lossless_s_arw, "raw_modes/ILX-LR1_ISO_100_Lossless_S.ARW");
+    super::super::rawdb_test_file!("Sony", "ILX-LR1", ilx_lr1_iso_100_uncompressed_arw, "raw_modes/ILX-LR1_ISO_100_Uncompressed.ARW");
+  }
   mod nex_3_raw_modes {
     super::super::rawdb_test_file!("Sony", "NEX-3", nex_3_iso_1600_12bits_sony_arw_compressed_arw, "raw_modes/NEX-3_ISO_1600_12bits_Sony ARW Compressed.ARW");
   }
