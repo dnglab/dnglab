@@ -1,0 +1,115 @@
+---
+file:
+  fileSize: 68100096
+  fileName: ILX-LR1_ISO_100_Lossless_L.ARW
+  digest: e5c73bb4d9c7ff7f0fa6707f10c7b304
+data:
+  metadata:
+    rawParams:
+      rawWidth: 9728
+      rawHeight: 6656
+      bitDepth: 16
+      cropArea:
+        p:
+          x: 32
+          y: 20
+        d:
+          w: 9504
+          h: 6336
+      activeArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 9568
+          h: 6376
+      blacklevels:
+        levels:
+          - 512/1
+          - 512/1
+          - 512/1
+          - 512/1
+        cpp: 1
+        width: 2
+        height: 2
+      whitelevels:
+        - 15360
+      wbCoeffs:
+        - 2.7626953
+        - 1.0
+        - 1.5742188
+        - ~
+    rawMetadata:
+      exif:
+        orientation: 1
+        copyright: ~
+        artist: ~
+        lens_spec:
+          - 24/1
+          - 24/1
+          - 28/10
+          - 28/10
+        exposure_time: 1/80
+        fnumber: 35/10
+        aperture_value: ~
+        brightness_value: 12254/2560
+        iso_speed_ratings: 100
+        iso_speed: ~
+        recommended_exposure_index: 100
+        sensitivity_type: 2
+        exposure_bias: 0/10
+        date_time_original: "2026:12:01 07:42:46"
+        create_date: "2026:12:01 07:42:46"
+        modify_date: "2026:12:01 07:42:46"
+        exposure_program: 1
+        timezone_offset: ~
+        offset_time: "+00:00"
+        offset_time_original: "+00:00"
+        offset_time_digitized: "+00:00"
+        sub_sec_time: "866"
+        sub_sec_time_original: "866"
+        sub_sec_time_digitized: "866"
+        shutter_speed_value: ~
+        max_aperture_value: 760/256
+        subject_distance: ~
+        metering_mode: 5
+        light_source: 10
+        flash: 32
+        focal_length: 240/10
+        image_number: ~
+        color_space: 1
+        flash_energy: ~
+        exposure_mode: 1
+        white_balance: 1
+        scene_capture_type: 0
+        subject_distance_range: ~
+        owner_name: ~
+        serial_number: ~
+        lens_serial_number: ~
+        lens_make: Sony
+        lens_model: FE 24mm F2.8 G
+        gps: ~
+        user_comment: ~
+      model: ILX-LR1
+      make: Sony
+      lens:
+        identifiers:
+          name: ~
+          id:
+            - 32866
+            - 0
+          nikon_id: ~
+          olympus_id: ~
+        mount: e-mount
+        lens_make: Sony
+        lens_model: FE 24mm F2.8 G
+        focal_range:
+          - 24/1
+          - 24/1
+        aperture_range:
+          - 28/10
+          - 28/10
+        lens_name: Sony FE 24mm F2.8 G
+      unique_image_id: ~
+      rating: ~
+

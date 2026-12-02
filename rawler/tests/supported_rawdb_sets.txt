@@ -374,6 +374,7 @@ Sony/ILME-FX30/raw_modes
 Sony/ILME-FX2/raw_modes
 Sony/ILME-FX3/raw_modes
 Sony/ILCE-1/raw_modes
+Sony/ILX-LR1/raw_modes
 Sony/ILCE-1M2/raw_modes
 Sony/ILCE-3000/raw_modes
 Sony/ILCE-3500/raw_modes
