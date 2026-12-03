@@ -3,6 +3,7 @@
 
 pub mod balance;
 pub mod blacklevel;
+pub mod calibration;
 pub mod chromatic_adaption;
 pub mod cielab;
 pub mod color;

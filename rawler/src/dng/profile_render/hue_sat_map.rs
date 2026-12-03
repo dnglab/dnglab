@@ -77,6 +77,16 @@ impl HueSatMap {
     if overrange { rgb.map(decode_overrange) } else { rgb }
   }
 
+  /// [`Self::apply`] that keeps values above white: without value divisions the table doesn't depend on the value
+  pub fn apply_unbounded(&self, rgb: [f32; 3], hdr: bool) -> [f32; 3] {
+    let max = rgb.iter().fold(0.0f32, |max, c| max.max(*c));
+    if !hdr && self.val_divisions == 1 && max > 1.0 {
+      self.apply(rgb.map(|c| c / max), false).map(|c| c * max)
+    } else {
+      self.apply(rgb, hdr)
+    }
+  }
+
   /// Interpolated table entry for hue (0.0 .. 6.0), saturation and encoded value
   fn lookup(&self, h: f32, s: f32, v: f32) -> [f32; 3] {
     let h_scaled = if self.hue_divisions < 2 { 0.0 } else { h * self.hue_divisions as f32 / 6.0 };

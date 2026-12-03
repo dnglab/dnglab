@@ -36,7 +36,7 @@ use crate::imgop::{
 };
 use crate::pixarray::ImageViewMut;
 
-/// Rendering tables of a camera profile for one calibration slot
+/// Rendering tables of a camera profile
 ///
 /// A negative BaselineExposure is part of the rendering, too: it is applied
 /// as a tone curve that keeps white at 1.0. A positive BaselineExposure is a
@@ -44,7 +44,6 @@ use crate::pixarray::ImageViewMut;
 /// after it are clipped or compressed by a [`HighlightShoulder`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileRender {
-  pub hue_sat_map: Option<HueSatMap>,
   pub gain_table: Option<GainTable>,
   pub look_table: Option<HueSatMap>,
   /// ProfileToneCurve or the default curve, after the curve of a negative BaselineExposure
@@ -62,9 +61,8 @@ pub struct ProfileRender {
 }
 
 impl ProfileRender {
-  /// Tables of `profile` with the hue/saturation map of calibration slot
-  /// `slot`, the gain table map that applies to the profile and the
-  /// BaselineExposure `exposure` in EV. `default_tone_curve` is used if the
+  /// Tables of `profile`, the gain table map that applies to the profile and
+  /// the BaselineExposure `exposure` in EV. `default_tone_curve` is used if the
   /// profile has no ProfileToneCurve. `highlights` is the treatment of the
   /// values above white after a positive BaselineExposure, `rgb_tables` are
   /// the RGBTables that apply to the profile.
@@ -72,35 +70,28 @@ impl ProfileRender {
   /// Returns `None` if there is neither a valid table, a curve nor a negative
   /// exposure.
   pub fn new(
-    profile: Option<(&CameraProfile, usize)>,
+    profile: Option<&CameraProfile>,
     gain_table_map: Option<&GainTableMap>,
     exposure: f32,
     default_tone_curve: Option<ToneCurve>,
     highlights: HighlightMode,
     rgb_tables: Option<RgbTablesRender>,
   ) -> Option<Self> {
-    let hue_sat_map = profile.and_then(|(profile, slot)| {
-      profile
-        .hue_sat_map_dims
-        .zip(profile.hue_sat_map_data.get(slot).and_then(Option::as_deref))
-        .and_then(|(dims, data)| HueSatMap::new(dims, data, profile.hue_sat_map_encoding))
-    });
-    let look_table = profile.and_then(|(profile, _)| {
+    let look_table = profile.and_then(|profile| {
       profile
         .look_table_dims
         .zip(profile.look_table_data.as_deref())
         .and_then(|(dims, data)| HueSatMap::new(dims, data, profile.look_table_encoding))
     });
-    let profile_curve = profile.and_then(|(profile, _)| profile.tone_curve.as_deref()).and_then(ToneCurve::new);
+    let profile_curve = profile.and_then(|profile| profile.tone_curve.as_deref()).and_then(ToneCurve::new);
     let tone_curve = ToneCurve::with_exposure(exposure, profile_curve.or(default_tone_curve));
     let gain_table = gain_table_map.and_then(GainTable::new);
-    if hue_sat_map.is_none() && gain_table.is_none() && look_table.is_none() && tone_curve.is_none() && rgb_tables.is_none() {
+    if gain_table.is_none() && look_table.is_none() && tone_curve.is_none() && rgb_tables.is_none() {
       return None;
     }
     let exposure_gain = exposure.max(0.0).exp2();
-    let hdr = profile.is_some_and(|(profile, _)| profile.is_hdr());
+    let hdr = profile.is_some_and(|profile| profile.is_hdr());
     Some(Self {
-      hue_sat_map,
       gain_table,
       look_table,
       tone_curve,
@@ -152,8 +143,7 @@ impl ProfileRender {
   /// Apply the tables to one pixel at the relative position `u` (horizontal)
   /// and `v` (vertical)
   ///
-  /// Like in a DNG reader, the values are limited to the white point, the
-  /// hue/saturation map is applied before the exposure and the values are
+  /// Like in a DNG reader, the values are limited to the white point and
   /// clipped to 1.0 after the gain table map. The gain table map input
   /// includes the BaselineExposure. With a [`HighlightShoulder`], the values
   /// up to the white point are compressed to 1.0 instead of the clipping.
@@ -164,9 +154,6 @@ impl ProfileRender {
   pub fn apply_pixel(&self, rgb: [f32; 3], u: f32, v: f32) -> [f32; 3] {
     let gain = self.exposure_gain;
     let mut rgb = rgb.map(|c| c.clamp(0.0, gain));
-    if let Some(table) = &self.hue_sat_map {
-      rgb = table.apply(rgb.map(|c| c / gain), self.hdr).map(|c| c * gain);
-    }
     if let Some(table) = &self.gain_table {
       let map_gain = table.gain(rgb.map(|c| c * self.weight_scale), u, v);
       rgb = rgb.map(|c| c * map_gain);
@@ -242,28 +229,6 @@ mod tests {
   use crate::imgop::{Dim2, Point, matrix::multiply_vector};
   use crate::pixarray::RgbF32;
 
-  #[test]
-  fn profile_render_of_slot() {
-    let mut profile = CameraProfile::default();
-    assert!(ProfileRender::new(Some((&profile, 0)), None, 0.0, None, HighlightMode::Clip, None).is_none());
-    // Hue shift of 120 degrees in slot 1, none in slot 0
-    profile.hue_sat_map_dims = Some([2, 2, 1]);
-    profile.hue_sat_map_data = [Some([0.0, 1.0, 1.0].repeat(4)), Some([120.0, 1.0, 1.0].repeat(4)), None];
-    let render = ProfileRender::new(Some((&profile, 1)), None, 0.0, None, HighlightMode::Clip, None).expect("render");
-    assert_eq!(render.apply_pixel([0.5, 0.0, 0.0], 0.5, 0.5), [0.0, 0.5, 0.0]);
-    assert_eq!(
-      ProfileRender::new(Some((&profile, 0)), None, 0.0, None, HighlightMode::Clip, None)
-        .expect("render")
-        .apply_pixel([0.5, 0.0, 0.0], 0.5, 0.5),
-      [0.5, 0.0, 0.0]
-    );
-    // Slot 2 has no table
-    assert!(ProfileRender::new(Some((&profile, 2)), None, 0.0, None, HighlightMode::Clip, None).is_none());
-    profile.tone_curve = Some(vec![0.0, 0.0, 0.5, 0.25, 1.0, 1.0]);
-    let render = ProfileRender::new(Some((&profile, 2)), None, 0.0, None, HighlightMode::Clip, None).expect("render");
-    assert!(render.hue_sat_map.is_none() && render.tone_curve.is_some());
-  }
-
   fn assert_rgb_eq(a: [f32; 3], b: [f32; 3]) {
     for (x, y) in a.iter().zip(b) {
       assert!((x - y).abs() < 1e-5, "{:?} != {:?}", a, b);
@@ -298,34 +263,33 @@ mod tests {
 
   #[test]
   fn exposure_and_clipping() {
-    // A hue/saturation map works on the values before the exposure
     let profile = CameraProfile {
-      hue_sat_map_dims: Some([1, 2, 1]),
-      hue_sat_map_data: [Some([0.0, 1.0, 1.0].repeat(2)), None, None],
+      look_table_dims: Some([1, 2, 1]),
+      look_table_data: Some([0.0, 1.0, 1.0].repeat(2)),
       ..Default::default()
     };
     // BaselineExposure of +1 EV, the white point is 2.0
-    let render = ProfileRender::new(Some((&profile, 0)), Some(&gain_table_map(vec![0.5, 0.5])), 1.0, None, HighlightMode::Clip, None).expect("render");
+    let render = ProfileRender::new(Some(&profile), Some(&gain_table_map(vec![0.5, 0.5])), 1.0, None, HighlightMode::Clip, None).expect("render");
     assert_eq!(render.exposure_gain(), 2.0);
     // 1.6 is below the white point, the gain table map halves it
     assert_rgb_eq(render.apply_pixel([1.6, 0.8, 0.4], 0.5, 0.5), [0.8, 0.4, 0.2]);
     // Values are limited to the white point, then clipped to 1.0 after the gain table map
-    let render = ProfileRender::new(Some((&profile, 0)), Some(&gain_table_map(vec![0.5, 0.5])), 0.0, None, HighlightMode::Clip, None).expect("render");
+    let render = ProfileRender::new(Some(&profile), Some(&gain_table_map(vec![0.5, 0.5])), 0.0, None, HighlightMode::Clip, None).expect("render");
     assert_rgb_eq(render.apply_pixel([3.0, 0.4, 0.4], 0.5, 0.5), [0.5, 0.2, 0.2]);
-    let without_map = ProfileRender::new(Some((&profile, 0)), None, 1.0, None, HighlightMode::Clip, None).expect("render");
+    let without_map = ProfileRender::new(Some(&profile), None, 1.0, None, HighlightMode::Clip, None).expect("render");
     assert_rgb_eq(without_map.apply_pixel([1.6, 0.8, 0.4], 0.5, 0.5), [1.0, 0.8, 0.4]);
   }
 
   #[test]
   fn highlight_shoulder() {
     let profile = CameraProfile {
-      hue_sat_map_dims: Some([1, 2, 1]),
-      hue_sat_map_data: [Some([0.0, 1.0, 1.0].repeat(2)), None, None],
+      look_table_dims: Some([1, 2, 1]),
+      look_table_data: Some([0.0, 1.0, 1.0].repeat(2)),
       ..Default::default()
     };
     // BaselineExposure of +2 EV, the white point is 4.0
-    let compress = ProfileRender::new(Some((&profile, 0)), None, 2.0, None, HighlightMode::Compress, None).expect("render");
-    let clip = ProfileRender::new(Some((&profile, 0)), None, 2.0, None, HighlightMode::Clip, None).expect("render");
+    let compress = ProfileRender::new(Some(&profile), None, 2.0, None, HighlightMode::Compress, None).expect("render");
+    let clip = ProfileRender::new(Some(&profile), None, 2.0, None, HighlightMode::Clip, None).expect("render");
     assert_rgb_eq(compress.apply_pixel([4.0; 3], 0.5, 0.5), [1.0; 3]);
     // Clipping turns the highlight yellow, the shoulder keeps its hue
     assert_rgb_eq(clip.apply_pixel([4.0, 1.0, 0.2], 0.5, 0.5), [1.0, 1.0, 0.2]);
@@ -335,7 +299,7 @@ mod tests {
     // Values below the knee are unchanged
     assert_rgb_eq(compress.apply_pixel([0.6, 0.4, 0.2], 0.5, 0.5), [0.6, 0.4, 0.2]);
     // Without a positive exposure there is nothing to compress
-    let render = ProfileRender::new(Some((&profile, 0)), None, 0.0, None, HighlightMode::Compress, None).expect("render");
+    let render = ProfileRender::new(Some(&profile), None, 0.0, None, HighlightMode::Compress, None).expect("render");
     assert_rgb_eq(render.apply_pixel([3.0, 0.4, 0.4], 0.5, 0.5), [1.0, 0.4, 0.4]);
   }
 
@@ -377,7 +341,7 @@ mod tests {
       ..Default::default()
     };
     let map = gain_table_map(vec![2.0, 2.0]);
-    let sdr = ProfileRender::new(Some((&profile, 0)), Some(&map), 0.0, None, HighlightMode::Clip, None).expect("render");
+    let sdr = ProfileRender::new(Some(&profile), Some(&map), 0.0, None, HighlightMode::Clip, None).expect("render");
     assert!(!sdr.is_hdr());
     assert_rgb_eq(sdr.apply_pixel([0.8, 0.4, 0.2], 0.5, 0.5), [1.0, 0.8, 0.4]);
     profile.dynamic_range = Some(ProfileDynamicRange {
@@ -385,7 +349,7 @@ mod tests {
       dynamic_range: 1,
       hint_max_output_value: 0.0,
     });
-    let hdr = ProfileRender::new(Some((&profile, 0)), Some(&map), 0.0, None, HighlightMode::Clip, None).expect("render");
+    let hdr = ProfileRender::new(Some(&profile), Some(&map), 0.0, None, HighlightMode::Clip, None).expect("render");
     assert!(hdr.is_hdr());
     assert_rgb_eq(hdr.apply_pixel([0.8, 0.4, 0.2], 0.5, 0.5), [1.6, 0.8, 0.4]);
   }
@@ -404,9 +368,8 @@ mod tests {
         data: TableData::F32(vec![0.3; 24]),
       }],
     };
-    let render = |profile: Option<(&CameraProfile, usize)>| {
-      ProfileRender::new(profile, None, 0.0, None, HighlightMode::Clip, RgbTablesRender::new(&tables, &[])).expect("render")
-    };
+    let render =
+      |profile: Option<&CameraProfile>| ProfileRender::new(profile, None, 0.0, None, HighlightMode::Clip, RgbTablesRender::new(&tables, &[])).expect("render");
     // RGBTables alone are a rendering table
     assert_rgb_eq(render(None).apply_pixel([0.8, 0.5, 0.2], 0.5, 0.5), [0.3; 3]);
     // The tone curve doesn't change the result of the table
@@ -414,7 +377,7 @@ mod tests {
       tone_curve: Some(vec![0.0, 0.0, 0.5, 0.25, 1.0, 1.0]),
       ..Default::default()
     };
-    assert_rgb_eq(render(Some((&profile, 0))).apply_pixel([0.5; 3], 0.5, 0.5), [0.3; 3]);
+    assert_rgb_eq(render(Some(&profile)).apply_pixel([0.5; 3], 0.5, 0.5), [0.3; 3]);
   }
 
   #[test]
