@@ -12,7 +12,7 @@ CR3 is fully supported.
 | RAW decoding         | ✅ Yes                                   |                                                                             |
 | CRAW decoding        | ✅ Yes                                   | Unknown compression method                                                  |
 | Dual Pixel           | ✅ Yes <sup> with restrictions </sup>    | Dual Pixel files can be decoded, but no Dual Pixel corrections are possible |
-| Thumb/Preview extraction   | ✅ Yes       | Thumbnail is generated from preview                                                               |
+| Thumb/Preview extraction | ✅ Yes                                   | Full size JPEG (trak), 1620px preview (PRVW), 160x120 thumbnail (THMB)      |
 | HDR PQ / HEIF        | ✅ Yes                                   | For HDR-PQ, DNG thumbnail and preview image is generated from RAW           |
 | CR3 Filmroll         | ✅ Yes                                   | Filmrolls using encoding type 3                                             |
 
