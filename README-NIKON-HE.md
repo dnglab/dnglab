@@ -100,7 +100,7 @@ The RapidRAW integration is maintained separately:
 
 https://github.com/VdueHub/RapidRAW
 
-The current development branch is `nikon-he-support`.
+The current development branch is `nef-he-support`.
 
 ## Project Status
 
