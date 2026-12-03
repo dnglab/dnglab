@@ -65,11 +65,13 @@ fn illuminant_to_XYZ_tristimulus(illuminant: &Illuminant) -> [f32; 3] {
 ///
 /// See http://www.brucelindbloom.com/index.html?Eqn_RGB_XYZ_Matrix.html
 pub fn bradford_adaption_matrix(src_illu: &Illuminant, dst_illu: &Illuminant) -> [[f32; 3]; 3] {
-  let tristimulus_src = illuminant_to_XYZ_tristimulus(src_illu);
-  let tristimulus_dst = illuminant_to_XYZ_tristimulus(dst_illu);
+  bradford_adaption_xyz(&illuminant_to_XYZ_tristimulus(src_illu), &illuminant_to_XYZ_tristimulus(dst_illu))
+}
 
-  let lms_src = whitepoint_to_lms(&tristimulus_src, &BRADFORD_ADAPTION);
-  let lms_dst = whitepoint_to_lms(&tristimulus_dst, &BRADFORD_ADAPTION);
+/// Bradford adaptation matrix from the white `tristimulus_src` to `tristimulus_dst` (XYZ)
+pub fn bradford_adaption_xyz(tristimulus_src: &[f32; 3], tristimulus_dst: &[f32; 3]) -> [[f32; 3]; 3] {
+  let lms_src = whitepoint_to_lms(tristimulus_src, &BRADFORD_ADAPTION);
+  let lms_dst = whitepoint_to_lms(tristimulus_dst, &BRADFORD_ADAPTION);
 
   let diag = [
     [lms_dst[0] / lms_src[0], 0.0, 0.0], //
