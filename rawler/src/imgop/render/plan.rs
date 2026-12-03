@@ -404,7 +404,7 @@ pub fn plan(rawimage: &RawImage, options: &RenderOptions) -> crate::Result<Plan>
         RgbTablesRender::new(rgb_tables, if rotated { &[] } else { &rawimage.semantic_masks })
       });
     let render = ProfileRender::new(
-      slot.map(|slot| (slot.profile, slot.slot)),
+      slot.map(|slot| slot.profile),
       gain_table_map,
       exposure,
       default_tone_curve,
@@ -552,15 +552,28 @@ fn camera_map<const N: usize>(
   output: OutputSpace,
 ) -> (CameraToRgb<N>, Vec<PixelOp>) {
   let neutral: [f32; N] = std::array::from_fn(|i| wb[i]);
-  let cam2rgb = camera_to_output(rawimage.best_calibration_slot().as_ref(), rawimage.analog_balance.as_deref(), &neutral, output);
+  let slots = rawimage
+    .as_shot_camera_profile_index()
+    .map(|index| rawimage.calibration_slots(index))
+    .unwrap_or_default();
+  let (cam2rgb, hue_sat_map) = camera_to_output(&slots, rawimage.analog_balance.as_deref(), &neutral, output);
   log::debug!("wb: {:?}, camera to {:?}: {:?}", neutral, output, cam2rgb);
   let wb = if balanced { [gain; N] } else { neutral.map(|c| c * gain) };
-  let (matrix, pixel_ops) = match render {
-    Some(render) => (
+  let hue_sat_map = hue_sat_map.map(|map| PixelOp::HueSatMap {
+    map: Box::new(map),
+    white: gain,
+    hdr: rawimage.as_shot_camera_profile().is_some_and(|profile| profile.is_hdr()),
+  });
+  let (matrix, pixel_ops) = match (render, hue_sat_map) {
+    (None, None) => (cam2rgb, Vec::new()),
+    (render, hue_sat_map) => (
       multiply(&rgb_to_prophoto(output), &cam2rgb),
-      vec![PixelOp::Profile(Box::new(render)), PixelOp::Matrix(prophoto_to_rgb(output))],
+      hue_sat_map
+        .into_iter()
+        .chain(render.map(|render| PixelOp::Profile(Box::new(render))))
+        .chain([PixelOp::Matrix(prophoto_to_rgb(output))])
+        .collect(),
     ),
-    None => (cam2rgb, Vec::new()),
   };
   (CameraToRgb { wb, white: gain, matrix }, pixel_ops)
 }
