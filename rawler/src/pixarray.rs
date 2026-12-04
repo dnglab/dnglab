@@ -33,6 +33,30 @@ impl SubPixel for f32 {
   }
 }
 
+/// The memory for an image can't be allocated, e.g. because its size from a
+/// damaged file is far too large
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AllocError {
+  pub width: usize,
+  pub height: usize,
+}
+
+impl std::fmt::Display for AllocError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "no memory for an image of {}x{} pixels", self.width, self.height)
+  }
+}
+
+impl std::error::Error for AllocError {}
+
+impl From<AllocError> for String {
+  #[cold]
+  fn from(err: AllocError) -> Self {
+    err.to_string()
+  }
+}
+
 pub type LineMut<'a, T> = &'a mut [T];
 
 pub type Line<'a, T> = &'a [T];
@@ -72,8 +96,22 @@ where
     }
   }
 
+  /// Like [`Self::new`], but an error instead of an abort when the memory
+  /// can't be allocated.
+  pub fn try_new(width: usize, height: usize) -> std::result::Result<Self, AllocError> {
+    let err = AllocError { width, height };
+    let len = width.checked_mul(height).ok_or(err)?;
+    // Only find out whether the allocation succeeds: `vec!` below gets
+    // zeroed memory without writing it, which filling this one would do.
+    // (Memory that another thread takes in between still aborts.)
+    Vec::<T>::new().try_reserve_exact(len).map_err(|_| err)?;
+    Ok(Self::new(width, height))
+  }
+
+  /// An image of the given size without pixel data, for dummy decodes. It
+  /// allocates nothing, so a size from a damaged file can't exhaust memory.
   pub fn new_uninit(width: usize, height: usize) -> Self {
-    let data = Vec::with_capacity(width * height);
+    let data = Vec::new();
     Self {
       data,
       width,
@@ -1503,9 +1541,9 @@ macro_rules! alloc_image_plain_typed {
     //   panic!("rawler: surely there's no such thing as a >500MP or >50000 px wide/tall image!");
     // }
     if $dummy {
-      $crate::pixarray::Pix2D::<T>::new_uninit($width, $height)
+      $crate::pixarray::Pix2D::<$T>::new_uninit($width, $height)
     } else {
-      $crate::pixarray::Pix2D::<T>::new($width, $height)
+      $crate::pixarray::Pix2D::<$T>::new($width, $height)
     }
   }};
 }
@@ -1527,7 +1565,10 @@ macro_rules! alloc_image_ok {
     if $dummy {
       return Ok($crate::pixarray::PixU16::new_uninit($width, $height));
     } else {
-      $crate::alloc_image_plain!($width, $height, $dummy)
+      match $crate::pixarray::PixU16::try_new($width, $height) {
+        Ok(image) => image,
+        Err(err) => return Err(err.into()),
+      }
     }
   }};
 }
@@ -1536,9 +1577,12 @@ macro_rules! alloc_image_ok {
 macro_rules! alloc_image_typed_ok {
   ($T:tt, $width:expr, $height:expr, $dummy: expr) => {{
     if $dummy {
-      return Ok($crate::pixarray::Pix2D::<T>::new_uninit($width, $height));
+      return Ok($crate::pixarray::Pix2D::<$T>::new_uninit($width, $height));
     } else {
-      $crate::alloc_image_plain_typed!($T, $width, $height, $dummy)
+      match $crate::pixarray::Pix2D::<$T>::try_new($width, $height) {
+        Ok(image) => image,
+        Err(err) => return Err(err.into()),
+      }
     }
   }};
 }
@@ -1546,6 +1590,53 @@ macro_rules! alloc_image_typed_ok {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn uninit_image_allocates_nothing() {
+    // A size from a damaged file: allocating it would abort the process
+    let image = PixU16::new_uninit(0xFF_FFFF, 0xFF_FFFF);
+    assert_eq!((image.dim(), image.is_initialized()), (Dim2::new(0xFF_FFFF, 0xFF_FFFF), false));
+    assert_eq!(image.data.capacity(), 0);
+  }
+
+  /// A size whose bytes are more than `isize::MAX`, which no allocator gives
+  #[cfg(target_pointer_width = "64")]
+  const HUGE: (usize, usize) = (1 << 32, 1 << 31);
+
+  #[test]
+  #[cfg(target_pointer_width = "64")]
+  fn too_large_image_is_an_error() {
+    let err = PixU16::try_new(HUGE.0, HUGE.1).err();
+    assert_eq!(err, Some(AllocError { width: HUGE.0, height: HUGE.1 }));
+    assert!(PixU16::try_new(usize::MAX, 2).is_err());
+    let image = PixU16::try_new(3, 2).unwrap();
+    assert_eq!((image.dim(), image.data), (Dim2::new(3, 2), vec![0; 6]));
+  }
+
+  #[cfg(target_pointer_width = "64")]
+  fn alloc_ok(width: usize, height: usize, dummy: bool) -> crate::Result<PixU16> {
+    let image = alloc_image_ok!(width, height, dummy);
+    Ok(image)
+  }
+
+  #[cfg(target_pointer_width = "64")]
+  fn alloc_typed_ok(width: usize, height: usize, dummy: bool) -> std::result::Result<Pix2D<f32>, String> {
+    let image = alloc_image_typed_ok!(f32, width, height, dummy);
+    Ok(image)
+  }
+
+  #[test]
+  #[cfg(target_pointer_width = "64")]
+  fn alloc_macros_return_an_error_for_a_damaged_size() {
+    let err = alloc_ok(HUGE.0, HUGE.1, false).err().map(|err| err.to_string());
+    assert_eq!(
+      err.as_deref(),
+      Some("Failed to allocate the image: no memory for an image of 4294967296x2147483648 pixels")
+    );
+    assert!(alloc_typed_ok(HUGE.0, HUGE.1, false).is_err());
+    assert!(!alloc_ok(HUGE.0, HUGE.1, true).unwrap().is_initialized());
+    assert_eq!(alloc_typed_ok(2, 2, false).unwrap().data, vec![0.0; 4]);
+  }
 
   #[test]
   fn deinterleave_rows_uneven_fields() {
