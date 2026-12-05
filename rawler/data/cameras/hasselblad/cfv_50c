@@ -1,0 +1,12 @@
+make = "Hasselblad"
+model = "Hasselblad CFV-50c"
+clean_make = "Hasselblad"
+clean_model = "CFV-50c"
+model_aliases = [
+  [" CFV-50c/Flash Sync", "CFV-50c"],
+]
+color_pattern = "RGGB"
+active_area = [48, 96, 46, 0]
+
+[cameras.color_matrix]
+D65 = [0.5002, -0.0878, 0.0111, -0.4856, 1.1929, 0.3338, -0.1183, 0.2041, 0.7022]
