@@ -406,7 +406,7 @@ impl<'a> DngDecoder<'a> {
         // The main raw image has NewSubFileType 0. Other values are previews (1),
         // transparency masks (4), depth maps (8), enhanced images (16) etc.
         let subfile_type = (**ifd).get_entry(TiffCommonTag::NewSubFileType).map(|e| e.force_u32(0)).unwrap_or(0);
-        subfile_type == 0 && (compression == 7 || compression == 8 || compression == 1 || compression == 0x884c || compression == 52546)
+        subfile_type == 0 && (compression == 7 || compression == 8 || compression == 9 || compression == 1 || compression == 0x884c || compression == 52546)
       })
       .collect::<Vec<&IFD>>();
     if let Some(first) = ifds.first() {

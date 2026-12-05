@@ -33,6 +33,7 @@ use crate::decompressors::deflate::{DeflateDecompressor, DeflateIntDecompressor}
 use crate::decompressors::jpeg::{JpegDecompressor, ModernJpegDecompressor};
 use crate::decompressors::jpegxl::JpegXLDecompressor;
 use crate::decompressors::packed::{PackedDecompressor, PackedIntDecompressor};
+use crate::decompressors::vc5::{Vc5Decompressor, Vc5Phase};
 use crate::exif::Exif;
 use crate::formats::ciff;
 use crate::formats::jfif;
@@ -770,6 +771,7 @@ pub fn plain_image_from_ifd_ext(ifd: &IFD, rawsource: &RawSource, ljpeg_dng_bug:
         (CompressionMethod::LossyJPEG, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, JpegDecompressor::new(), dummy)?,
         (CompressionMethod::JPEGXL, DataMode::Strips) => decode_strips::<u16>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
         (CompressionMethod::JPEGXL, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
+        (CompressionMethod::VC5, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, vc5_decompressor(ifd, bits)?, dummy)?,
         // Deflate is allowed for 8 and 16-bit masks
         (CompressionMethod::Deflate, data_mode) => {
           let predictor = ifd.get_entry(TiffCommonTag::Predictor).map(|tag| tag.force_u16(0)).unwrap_or(1);
@@ -823,6 +825,46 @@ pub fn plain_image_from_ifd_ext(ifd: &IFD, rawsource: &RawSource, ljpeg_dng_bug:
     }
     _ => Err(decoder_error!("Unsupported sample format: {:?}", sample_format)),
   }
+}
+
+/// The VC-5 decompressor for a GPR raw IFD: its output depth follows the
+/// WhiteLevel, its pattern the CFAPattern at the top left of the stored
+/// image. VC-5 codes the whole image, so the IFD must have one tile.
+fn vc5_decompressor(ifd: &IFD, bits: u32) -> Result<Vc5Decompressor> {
+  let width = fetch_tiff_tag!(ifd, TiffCommonTag::ImageWidth).force_usize(0);
+  let height = fetch_tiff_tag!(ifd, TiffCommonTag::ImageLength).force_usize(0);
+  let twidth = fetch_tiff_tag!(ifd, TiffCommonTag::TileWidth).force_usize(0);
+  let tlength = fetch_tiff_tag!(ifd, TiffCommonTag::TileLength).force_usize(0);
+  if (twidth, tlength) != (width, height) {
+    return Err(decoder_error!(
+      "VC-5: tiles of {}x{} in an image of {}x{} are not supported",
+      twidth,
+      tlength,
+      width,
+      height
+    ));
+  }
+  let white_level = match ifd.get_entry(TiffCommonTag::WhiteLevel) {
+    Some(entry) => entry.force_u32(0),
+    None => (1u32 << bits.min(16)) - 1,
+  };
+  let pattern = fetch_tiff_tag!(ifd, TiffCommonTag::CFAPattern);
+  let dim = ifd
+    .get_entry(TiffCommonTag::CFARepeatPatternDim)
+    .map(|dim| (dim.force_usize(0), dim.force_usize(1)))
+    .unwrap_or((2, 2));
+  if dim != (2, 2) || pattern.count() != 4 {
+    return Err(decoder_error!("VC-5: a CFA pattern of {}x{} is not supported", dim.0, dim.1));
+  }
+  // The DNG CFAPattern starts at the ActiveArea's top left corner.
+  let (top, left) = ifd
+    .get_entry(TiffCommonTag::ActiveArea)
+    .map(|area| (area.force_usize(0) % 2, area.force_usize(1) % 2))
+    .unwrap_or((0, 0));
+  let color = |row: usize, col: usize| pattern.force_u32(((row + top) % 2) * 2 + (col + left) % 2);
+  let colors = [color(0, 0), color(0, 1), color(1, 0), color(1, 1)];
+  let phase = Vc5Phase::from_colors(colors).ok_or_else(|| decoder_error!("VC-5: CFA pattern {:?} is not supported", colors))?;
+  Vc5Decompressor::new(white_level, phase).map_err(RawlerError::decoder_failed)
 }
 
 /// Reorder sub-tile blocks (DNG SubTileBlockSize) and crop the decoded buffer
