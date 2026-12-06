@@ -604,8 +604,16 @@ fn decode_lowpass(data: &[u8], width: usize, height: usize, precision: u16) -> s
   Ok(plane)
 }
 
+/// The longest run a code of codebook 17 stands for.
+const MAX_RUN: usize = 320;
+
 /// A high pass band: runs of dequantized values, then the end marker.
 fn decode_highpass(codes: &PrefixCode, data: &[u8], width: usize, height: usize, quant: i16) -> std::result::Result<Plane, String> {
+  // Every code takes at least a bit and stands for at most MAX_RUN
+  // samples, so the data bounds the band before anything is allocated.
+  if width * height > data.len() * 8 * MAX_RUN {
+    return Err("VC-5: a high pass band is too short for its size".to_string());
+  }
   let mut plane = Plane::new(width, height);
   let mut rd = BitReader::new(data);
   let total = plane.data.len();
@@ -917,6 +925,20 @@ mod tests {
         assert_eq!(rd.pos * 8 - rd.bits as usize >= len as usize, true);
       }
     }
+  }
+
+  #[test]
+  fn max_run_is_the_longest_run_of_the_codebook() {
+    assert_eq!(TABLE17.iter().map(|e| usize::from(e.2)).max(), Some(MAX_RUN));
+  }
+
+  #[test]
+  fn a_short_high_pass_band_is_refused_before_it_is_allocated() {
+    let codes = PrefixCode::new();
+    // A few bytes claiming the largest band: refused by size, not by
+    // running out of data after allocating it.
+    let err = decode_highpass(&codes, &[0u8; 16], 32767, 32767, 1).unwrap_err();
+    assert!(err.contains("too short"), "{}", err);
   }
 
   #[test]
