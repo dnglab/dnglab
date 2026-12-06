@@ -33,6 +33,8 @@ pub enum CompressionMethod {
   // "Extended JPEG" or "new JPEG" style
   ModernJPEG = 7,
   Deflate = 8,
+  // GoPro's VC-5, in GPR files
+  VC5 = 9,
   OldDeflate = 0x80B2,
   PackBits = 0x8005,
   // DNG Extensions
