@@ -119,7 +119,7 @@ impl Vc5Decompressor {
     if dims[NUM_LEVELS].0 < MIN_BAND_DIM || dims[NUM_LEVELS].1 < MIN_BAND_DIM {
       return Err(format!("VC-5: image size {}x{} is too small", width, height));
     }
-    let stream = parse(src, width, height)?;
+    let stream = parse(src, width, height, &dims)?;
 
     // All bands are independent: decode them in parallel.
     let decoded: Vec<Plane> = stream
@@ -417,7 +417,7 @@ fn subband_place(subband: u16) -> (usize, usize) {
 }
 
 /// Reads the tags of a VC-5 bitstream and finds its bands.
-fn parse(src: &[u8], width: usize, height: usize) -> std::result::Result<Stream<'_>, String> {
+fn parse<'a>(src: &'a [u8], width: usize, height: usize, dims: &[(usize, usize); NUM_LEVELS + 1]) -> std::result::Result<Stream<'a>, String> {
   let mut rd = ByteReader { data: src, pos: 0 };
   let magic = rd.take(4)?;
   if magic != b"VC-5" {
@@ -501,11 +501,15 @@ fn parse(src: &[u8], width: usize, height: usize) -> std::result::Result<Stream<
           if valid[channel][level] & (1 << band) != 0 {
             return Err(format!("VC-5: band {} of level {} of channel {} is coded twice", band, level, channel));
           }
+          // Each band's length is checked here, so a short one is refused
+          // before any band is allocated.
+          let (w, h) = dims[level];
           let kind = if sb == 0 {
-            BandKind::Lowpass {
-              precision: precision.take().ok_or("VC-5: a low pass band without a precision")?,
-            }
+            let precision = precision.take().ok_or("VC-5: a low pass band without a precision")?;
+            check_lowpass_len(data, w, h, precision)?;
+            BandKind::Lowpass { precision }
           } else {
+            check_highpass_len(data, w, h)?;
             BandKind::Highpass {
               quant: quant.take().ok_or("VC-5: a high pass band without a quantization")?,
             }
@@ -540,7 +544,7 @@ fn parse(src: &[u8], width: usize, height: usize) -> std::result::Result<Stream<
 }
 
 /// An MSB first bit reader. Past the end it reads zeros; the caller checks
-/// how far it read.
+/// how far it read, with `within`.
 struct BitReader<'a> {
   data: &'a [u8],
   pos: usize,
@@ -589,13 +593,19 @@ impl<'a> BitReader<'a> {
   }
 }
 
-/// The low pass band: `precision` bits a sample, row by row.
-fn decode_lowpass(data: &[u8], width: usize, height: usize, precision: u16) -> std::result::Result<Plane, String> {
-  let bits = width * height * usize::from(precision);
-  // The band is padded to whole 64-bit words.
-  if bits.div_ceil(64) * 8 > data.len() {
+/// Whether `data` holds a low pass band of `width` x `height` samples of
+/// `precision` bits, padded to whole 64-bit words.
+fn check_lowpass_len(data: &[u8], width: usize, height: usize, precision: u16) -> std::result::Result<(), String> {
+  let bits = width.saturating_mul(height).saturating_mul(usize::from(precision));
+  if bits.div_ceil(64).saturating_mul(8) > data.len() {
     return Err("VC-5: the low pass band is too short".to_string());
   }
+  Ok(())
+}
+
+/// The low pass band: `precision` bits a sample, row by row.
+fn decode_lowpass(data: &[u8], width: usize, height: usize, precision: u16) -> std::result::Result<Plane, String> {
+  check_lowpass_len(data, width, height, precision)?;
   let mut plane = Plane::new(width, height);
   let mut rd = BitReader::new(data);
   for v in plane.data.iter_mut() {
@@ -607,19 +617,31 @@ fn decode_lowpass(data: &[u8], width: usize, height: usize, precision: u16) -> s
 /// The longest run a code of codebook 17 stands for.
 const MAX_RUN: usize = 320;
 
-/// A high pass band: runs of dequantized values, then the end marker.
-fn decode_highpass(codes: &PrefixCode, data: &[u8], width: usize, height: usize, quant: i16) -> std::result::Result<Plane, String> {
-  // Every code takes at least a bit and stands for at most MAX_RUN
-  // samples, so the data bounds the band before anything is allocated.
-  if width * height > data.len() * 8 * MAX_RUN {
+/// Whether `data` can hold a high pass band of `width` x `height`
+/// samples: every code takes at least a bit and stands for at most
+/// MAX_RUN samples.
+fn check_highpass_len(data: &[u8], width: usize, height: usize) -> std::result::Result<(), String> {
+  if width.saturating_mul(height) > data.len().saturating_mul(8 * MAX_RUN) {
     return Err("VC-5: a high pass band is too short for its size".to_string());
   }
+  Ok(())
+}
+
+/// A high pass band: runs of dequantized values, then the end marker.
+fn decode_highpass(codes: &PrefixCode, data: &[u8], width: usize, height: usize, quant: i16) -> std::result::Result<Plane, String> {
+  // The data bounds the band before anything is allocated.
+  check_highpass_len(data, width, height)?;
   let mut plane = Plane::new(width, height);
   let mut rd = BitReader::new(data);
   let total = plane.data.len();
   let mut at = 0;
   while at < total {
     let (value, count) = codes.read_run(&mut rd)?;
+    // Past the data the reader gives zeros, and a zero code is a run of
+    // one: stop at once rather than fill the rest of the band with them.
+    if !rd.within() {
+      return Err("VC-5: a high pass band reads past its end".to_string());
+    }
     let value = value.checked_mul(quant).ok_or("VC-5: a value overflows its quantization")?;
     if count == 0 {
       return Err("VC-5: the end of a band inside it".to_string());
@@ -939,6 +961,39 @@ mod tests {
     // running out of data after allocating it.
     let err = decode_highpass(&codes, &[0u8; 16], 32767, 32767, 1).unwrap_err();
     assert!(err.contains("too short"), "{}", err);
+  }
+
+  #[test]
+  fn a_high_pass_band_stops_where_its_data_does() {
+    let codes = PrefixCode::new();
+    // Four bytes pass the bound for 100x100, and zeros past them would
+    // decode as runs of one: the reader running out ends the band.
+    let err = decode_highpass(&codes, &[0u8; 4], 100, 100, 1).unwrap_err();
+    assert!(err.contains("past its end"), "{}", err);
+  }
+
+  #[test]
+  fn a_short_low_pass_band_is_refused_by_parse() {
+    // Find the first codeblock, the low pass band of channel 0, and take
+    // a word off its size.
+    let mut stream = SYNTH_VC5.to_vec();
+    let mut at = 4;
+    loop {
+      let tag = i16::from_be_bytes([stream[at], stream[at + 1]]).wrapping_abs();
+      let val = usize::from(u16::from_be_bytes([stream[at + 2], stream[at + 3]]));
+      if tag & tag::LARGE_CODEBLOCK == tag::LARGE_CODEBLOCK {
+        let size = (val - 1) as u16;
+        stream[at + 2..at + 4].copy_from_slice(&size.to_be_bytes());
+        break;
+      }
+      at += 4;
+      if tag & tag::LARGE_CHUNK == 0 && tag & tag::SMALL_CHUNK != 0 {
+        at += val * 4;
+      }
+    }
+    let dims = level_dims(SYNTH_WIDTH, SYNTH_HEIGHT);
+    let err = parse(&stream, SYNTH_WIDTH, SYNTH_HEIGHT, &dims).unwrap_err();
+    assert!(err.contains("low pass band is too short"), "{}", err);
   }
 
   #[test]

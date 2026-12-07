@@ -835,6 +835,11 @@ fn vc5_decompressor(ifd: &IFD, bits: u32) -> Result<Vc5Decompressor> {
   let height = fetch_tiff_tag!(ifd, TiffCommonTag::ImageLength).force_usize(0);
   let twidth = fetch_tiff_tag!(ifd, TiffCommonTag::TileWidth).force_usize(0);
   let tlength = fetch_tiff_tag!(ifd, TiffCommonTag::TileLength).force_usize(0);
+  // VC-5 codes sizes in 16 bits: refuse a larger image before its tile is
+  // allocated.
+  if width > usize::from(u16::MAX) || height > usize::from(u16::MAX) {
+    return Err(decoder_error!("VC-5: an image of {}x{} is too large", width, height));
+  }
   if (twidth, tlength) != (width, height) {
     return Err(decoder_error!(
       "VC-5: tiles of {}x{} in an image of {}x{} are not supported",
