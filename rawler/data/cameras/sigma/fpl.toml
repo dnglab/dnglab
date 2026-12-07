@@ -1,0 +1,7 @@
+make = "SIGMA"
+model = "SIGMA fp L"
+clean_make = "Sigma"
+clean_model = "fp L"
+
+[[cameras.modes]]
+mode = "dng"
