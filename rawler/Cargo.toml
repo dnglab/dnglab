@@ -22,6 +22,8 @@ crx = []
 # This is a developer feature, it enabled deep inspection of algorithm execution stages
 clap = ["dep:clap"]
 inspector = []
+# Check SafeInt arithmetic for overflow and range violations also in release builds
+safeint-checks = []
 # Download sample files of rawdb.dnglab.org into a local cache. Examples, tests
 # and benchmarks of rawler enable it by the dev-dependency on rawler itself.
 rawdb = ["dep:ureq", "dep:percent-encoding", "dep:fs4"]
