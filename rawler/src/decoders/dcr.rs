@@ -18,6 +18,7 @@ use crate::pixarray::PixU16;
 use crate::pumps::ByteStream;
 use crate::pumps::ByteStreamError;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 use crate::tags::TiffCommonTag;
 
 use super::BlackLevel;
@@ -203,15 +204,16 @@ impl<'a> DcrDecoder<'a> {
     let mut random: u32 = 0;
     for row in 0..height {
       for col in (0..width).step_by(256) {
-        let mut pred: [i32; 2] = [0; 2];
+        let mut pred = [SafeInt::new(0_i32); 2];
         let buf = DcrDecoder::decode_segment(&mut input, cmp::min(256, width - col))?;
         for (i, val) in buf.iter().enumerate() {
           pred[i & 1] += *val;
           if pred[i & 1] < 0 {
             log::warn!("DCR Decoder: Found a negative pixel value {}, clamping to 0", pred[i & 1]);
-            pred[i & 1] = 0;
+            pred[i & 1] = SafeInt::new(0);
           }
-          out[row * width + col + i] = curve.dither(pred[i & 1] as u16, &mut random);
+          // The curve has an entry for each u16 value
+          out[row * width + col + i] = curve.dither(pred[i & 1].cast::<u16>().get(), &mut random);
         }
       }
     }

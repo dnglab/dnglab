@@ -49,6 +49,7 @@ use crate::pixarray::PixU16;
 use crate::pumps::BitPump;
 use crate::pumps::BitPumpMSB32;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 
 use super::Camera;
 use super::CameraLookup;
@@ -1176,7 +1177,7 @@ impl<'a> IiqDecoder<'a> {
       dummy,
       &(|out: &mut [u16], row| {
         let mut pump = BitPumpMSB32::new(Self::row_data(buffer, strips, row)?);
-        let mut pred = [0_u32; 2];
+        let mut pred = [SafeInt::new(0_u32); 2];
         let mut len = [0_u32; 2];
         for (col, pixout) in out.as_chunks_mut::<1>().0.iter_mut().enumerate() {
           if col >= (width & 0xfffffff8) {
@@ -1195,12 +1196,16 @@ impl<'a> IiqDecoder<'a> {
           }
           let i = len[col & 1];
           pred[col & 1] = match i {
-            14 => pump.get_bits(16)?,
+            14 => SafeInt::new(pump.get_bits(16)?),
             0 => return Err(format!("IIQ: no code length for column {} of row {}", col, row)),
-            // The prediction wraps around like the int of dcraw, only the low 16 bits are used
-            _ => pred[col & 1].wrapping_add(pump.get_bits(i)?).wrapping_add(1).wrapping_sub(1 << (i - 1)),
+            // The prediction wraps around like the int of dcraw in release
+            // builds, only the low 16 bits are used. dcraw reports predictions
+            // with more than 16 bits as data error.
+            _ => (pred[col & 1] + pump.get_bits(i)? + 1 - (1 << (i - 1))).assert_bits(16),
           };
-          pixout[0] = (pred[col & 1] as u16) << value_shift;
+          // Values with more bits than the samples lose their high bits in
+          // release builds
+          pixout[0] = (pred[col & 1].wrapping_cast::<u16>() << value_shift).get();
         }
         Ok(())
       }),
@@ -1391,7 +1396,11 @@ mod tests {
   #[test]
   fn compressed_prediction_wraps_around() -> std::result::Result<(), String> {
     // Code lengths of 8 for both columns (bits 010 twice), then a difference
-    // of 0 that subtracts 127 from the prediction of 0
+    // of 0 that subtracts 127 from the prediction of 0. With SafeInt checks,
+    // the underflow panics.
+    if crate::safeint::CHECKS {
+      return Ok(());
+    }
     let mut buf = vec![0; 64];
     buf[3] = 0x48;
     let image = IiqDecoder::decode_compressed(&buf, &[0; 4], 8, 1, 14, false)?;

@@ -16,9 +16,14 @@
 //!   of the primitive types, and the assertions compile to nothing. This
 //!   keeps hot loops free of branches, so they can be vectorized.
 //!
-//! The checks are on in builds with `debug_assertions` (dev, test and fuzz
+//! The checks are on in builds with `debug_assertions` (dev and test
 //! builds) and in every build with the feature `safeint-checks`, for example
 //! `cargo build --release --features rawler/safeint-checks`. See [`CHECKS`].
+//!
+//! Fuzz builds (`cfg(fuzzing)`) have `debug_assertions`, but the checks are
+//! off there unless the feature is enabled: crafted data overflows and
+//! leaves every range, so fuzzers see the behaviour of release builds. The
+//! checks are meant to find overflows in real files.
 //!
 //! Wraps that the format requires, for example arithmetic modulo 2^16, use
 //! the explicit `wrapping_*` methods, which never check.
@@ -42,7 +47,7 @@ use std::ops::{
 use num::traits::AsPrimitive;
 
 /// `true` if operations on [`SafeInt`] check for overflow and range violations
-pub const CHECKS: bool = cfg!(any(debug_assertions, feature = "safeint-checks"));
+pub const CHECKS: bool = cfg!(any(feature = "safeint-checks", all(debug_assertions, not(fuzzing))));
 
 /// Integer with overflow checks that can be turned on and off independently
 /// of the build profile, see the [module documentation](self).
@@ -703,7 +708,7 @@ mod tests {
     SafeInt::new(-5_i32).assert_range(..0);
   }
 
-  #[cfg(any(debug_assertions, feature = "safeint-checks"))]
+  #[cfg(any(feature = "safeint-checks", all(debug_assertions, not(fuzzing))))]
   mod checked {
     use super::*;
 
@@ -786,7 +791,7 @@ mod tests {
     }
   }
 
-  #[cfg(not(any(debug_assertions, feature = "safeint-checks")))]
+  #[cfg(not(any(feature = "safeint-checks", all(debug_assertions, not(fuzzing)))))]
   mod unchecked {
     use super::*;
 

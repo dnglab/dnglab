@@ -42,6 +42,7 @@ use crate::rawimage::CFAConfig;
 use crate::rawimage::RawPhotometricInterpretation;
 use crate::rawimage::WhiteLevel;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
@@ -419,7 +420,7 @@ impl<'a> ArwDecoder<'a> {
     let mut out = alloc_image_ok!(width, height, dummy);
     let mut pump = BitPumpMSB::new(buf);
 
-    let mut sum: i32 = 0;
+    let mut sum = SafeInt::new(0_i32);
     for x in 0..width {
       let col = width - 1 - x;
       let mut row = 0;
@@ -437,12 +438,14 @@ impl<'a> ArwDecoder<'a> {
           pump.get_bits(cmp::min(13, zeros + 1))?;
         }
         let diff: i32 = pump.get_ibits(len)?;
-        // Crafted data overflows the sum, only its low 16 bits are used
-        sum = sum.wrapping_add(diff);
+        // Crafted data overflows the sum in release builds, only its low 16
+        // bits are used
+        sum += diff;
         if len > 0 && (diff & (1 << (len - 1))) == 0 {
-          sum = sum.wrapping_sub((1 << len) - 1);
+          sum -= (1 << len) - 1;
         }
-        out[row * width + col] = sum as u16;
+        // dcraw reports sums with more than 12 bits as data error
+        out[row * width + col] = sum.cast::<u16>().assert_bits(12).get();
         row += 2
       }
     }
@@ -987,8 +990,11 @@ mod arq_tests {
   #[test]
   fn arw1_sum_wraps_around() -> Result<()> {
     // Each pixel of zeros is a difference of 17 bits that subtracts
-    // 2^17 - 1 from the sum, which overflows i32 after 16384 pixels.
-    ArwDecoder::decode_arw1(&vec![0; 70000], 128, 130, false)?;
+    // 2^17 - 1 from the sum, which overflows i32 after 16384 pixels. With
+    // SafeInt checks, the overflow panics.
+    if !crate::safeint::CHECKS {
+      ArwDecoder::decode_arw1(&vec![0; 70000], 128, 130, false)?;
+    }
     Ok(())
   }
 

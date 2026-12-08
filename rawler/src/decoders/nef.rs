@@ -46,6 +46,7 @@ use crate::rawimage::ColorimetricReference;
 use crate::rawimage::RawPhotometricInterpretation;
 use crate::rawimage::WhiteLevel;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
@@ -743,8 +744,8 @@ impl<'a> NefDecoder<'a> {
     let mut htable = Self::create_hufftable(huff_select)?;
 
     // Setup the predictors
-    let mut pred_up1: [i32; 2] = [stream.get_u16()? as i32, stream.get_u16()? as i32];
-    let mut pred_up2: [i32; 2] = [stream.get_u16()? as i32, stream.get_u16()? as i32];
+    let mut pred_up1 = [SafeInt::new(stream.get_u16()? as i32), SafeInt::new(stream.get_u16()? as i32)];
+    let mut pred_up2 = [SafeInt::new(stream.get_u16()? as i32), SafeInt::new(stream.get_u16()? as i32)];
 
     // Get the linearization curve
     let mut points = [0_u16; 1 << 16];
@@ -799,18 +800,21 @@ impl<'a> NefDecoder<'a> {
       if split > 0 && row == split {
         htable = Self::create_hufftable(huff_select + 1)?;
       }
-      // The predictions of crafted data wrap around, they are clamped below
-      pred_up1[row & 1] = pred_up1[row & 1].wrapping_add(htable.huff_decode(&mut pump)?);
-      pred_up2[row & 1] = pred_up2[row & 1].wrapping_add(htable.huff_decode(&mut pump)?);
+      // The predictions of crafted data wrap around in release builds, they
+      // are clamped below
+      pred_up1[row & 1] += htable.huff_decode(&mut pump)?;
+      pred_up2[row & 1] += htable.huff_decode(&mut pump)?;
       let mut pred_left1 = pred_up1[row & 1];
       let mut pred_left2 = pred_up2[row & 1];
       for col in (0..width).step_by(2) {
         if col > 0 {
-          pred_left1 = pred_left1.wrapping_add(htable.huff_decode(&mut pump)?);
-          pred_left2 = pred_left2.wrapping_add(htable.huff_decode(&mut pump)?);
+          pred_left1 += htable.huff_decode(&mut pump)?;
+          pred_left2 += htable.huff_decode(&mut pump)?;
         }
-        out[row * width + col + 0] = curve.dither(clampbits(pred_left1, real_bps), &mut random);
-        out[row * width + col + 1] = curve.dither(clampbits(pred_left2, real_bps), &mut random);
+        // The predictions of lossy data are outside of the curve too, by up
+        // to 127 below it
+        out[row * width + col + 0] = curve.dither(clampbits(pred_left1.get(), real_bps), &mut random);
+        out[row * width + col + 1] = curve.dither(clampbits(pred_left2.get(), real_bps), &mut random);
       }
     }
 

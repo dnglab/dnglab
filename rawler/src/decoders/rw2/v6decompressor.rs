@@ -3,6 +3,7 @@ use crate::{
   decoders::*,
   decompressors::decompress_lines_fn,
   pumps::{BitPump, BitPumpLSB},
+  safeint::SafeInt,
 };
 
 /// This works for 12 and 14 bit depth images
@@ -95,7 +96,7 @@ pub(crate) fn decode_panasonic_v6(buf: &[u8], width: usize, height: usize, bps: 
         };
 
         let mut oddeven = [0, 0];
-        let mut nonzero = [0, 0];
+        let mut nonzero = [SafeInt::new(0_u16); 2];
         let mut pmul = 0;
         let mut pixel_base = 0;
 
@@ -108,7 +109,7 @@ pub(crate) fn decode_panasonic_v6(buf: &[u8], width: usize, height: usize, bps: 
             pixel_base = pixelbase0 << base;
             pmul = 1 << base;
           }
-          let mut epixel: u16 = next_pixel();
+          let mut epixel = SafeInt::new(next_pixel());
           if oddeven[pix % 2] != 0 {
             epixel *= pmul;
             if pixel_base < pixelbase_compare && nonzero[pix % 2] > pixel_base {
@@ -116,20 +117,20 @@ pub(crate) fn decode_panasonic_v6(buf: &[u8], width: usize, height: usize, bps: 
             }
             nonzero[pix % 2] = epixel;
           } else {
-            oddeven[pix % 2] = epixel;
+            oddeven[pix % 2] = epixel.get();
             if epixel != 0 {
               nonzero[pix % 2] = epixel;
             } else {
               epixel = nonzero[pix % 2];
             }
           }
-          let spix = (epixel as i32).wrapping_sub(0xf);
+          let spix = (epixel.get() as i32).wrapping_sub(0xf);
           if spix <= spix_compare {
             out[pix] = (spix & spix_compare) as u16;
           } else {
             // FIXME: this is a convoluted way to compute zero.
             // What was this code trying to do, actually?
-            epixel = ((epixel as i32).wrapping_add(0x7ffffff1) >> 0x1f) as u16;
+            let epixel = ((epixel.get() as i32).wrapping_add(0x7ffffff1) >> 0x1f) as u16;
             //epixel = static_cast<int>(epixel + 0x7ffffff1) >> 0x1f;
             //out(row, col) = epixel & 0x3fff;
             out[pix] = (epixel & pixel_mask) as u16;

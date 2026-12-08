@@ -4,6 +4,7 @@
 //! Misc pixel operations.
 
 use super::{CODEC_BIT_DEPTH, Plane};
+use crate::safeint::SafeInt;
 
 // The decoder works in a compressed domain; we need to map each compressed
 // code back to a linear sensor value through an inverse curve. The curve is a
@@ -54,17 +55,18 @@ pub(super) fn delinearize(code: u16) -> u16 {
 
 /// Mid-rise dequantizer. q == 0 is identity. Zero values are identity too.
 #[inline(always)]
-pub(super) fn dequant(value: i32, q: u8) -> i32 {
+pub(super) fn dequant(value: SafeInt<i32>, q: u8) -> SafeInt<i32> {
   if value == 0 || q == 0 {
     return value;
   }
   // (mag + 0.5) * 2^q => (2*mag+1) * 2^(q-1) - 0.5
   // The trailing `-0.5` is approximated as `-(mag & 1)`: rounded down on odd
   // magnitudes and up on even ones.
-  let value = i64::from(value);
+  let value = value.cast::<i64>();
   let mag = value.abs();
   let recon = (((mag << 1) + 1) << (q - 1)) - (mag & 1);
-  (value.signum() * recon) as i32
+  // Large q make values that don't fit into i32
+  (if value < 0 { -recon } else { recon }).cast::<i32>()
 }
 
 /// Inverse horizontal DPCM in place over each row.

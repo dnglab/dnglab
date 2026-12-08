@@ -9,34 +9,35 @@ use super::{
   BandParam, CodecParams, Result,
   mdat::{Plane, Tile},
 };
+use crate::safeint::SafeInt;
 use multiversion::multiversion;
 
 /// Even sample of the inverse 5/3 lifting: the low-pass value minus the
 /// rounded mean of the two neighboring high-pass values,
 /// `floor((h0 + h1 + 2) / 4)`
 #[inline(always)]
-fn even_sample(low: i32, h0: i32, h1: i32) -> i32 {
+fn even_sample(low: SafeInt<i32>, h0: SafeInt<i32>, h1: SafeInt<i32>) -> SafeInt<i32> {
   low - ((h0 + h1 + 2) >> 2)
 }
 
 /// [`even_sample`] at a border without a neighboring tile, where the
 /// missing high-pass neighbor is mirrored (`h0 == h1 == h`)
 #[inline(always)]
-fn even_sample_edge(low: i32, h: i32) -> i32 {
+fn even_sample_edge(low: SafeInt<i32>, h: SafeInt<i32>) -> SafeInt<i32> {
   low - ((h + 1) >> 1)
 }
 
 /// Odd sample of the inverse 5/3 lifting: the high-pass value plus the
 /// mean of the two neighboring even samples, `floor((e0 + e1) / 2)`
 #[inline(always)]
-fn odd_sample(high: i32, e0: i32, e1: i32) -> i32 {
+fn odd_sample(high: SafeInt<i32>, e0: SafeInt<i32>, e1: SafeInt<i32>) -> SafeInt<i32> {
   high + ((e0 + e1) >> 1)
 }
 
 /// [`odd_sample`] at a border without a neighboring tile, where the
 /// missing even neighbor is mirrored (`e0 == e1 == e`)
 #[inline(always)]
-fn odd_sample_edge(high: i32, e: i32) -> i32 {
+fn odd_sample_edge(high: SafeInt<i32>, e: SafeInt<i32>) -> SafeInt<i32> {
   high + e
 }
 
@@ -44,7 +45,7 @@ fn odd_sample_edge(high: i32, e: i32) -> i32 {
 /// the low-pass band `low` and the high-pass band `high` into `out`. At a
 /// border without a neighboring tile, the missing neighbor is mirrored.
 #[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86+sse", "aarch64+neon"))]
-fn idwt_53_line(tile: &Tile, out: &mut [i32], low: &[i32], high: &[i32]) {
+fn idwt_53_line(tile: &Tile, out: &mut [SafeInt<i32>], low: &[SafeInt<i32>], high: &[SafeInt<i32>]) {
   let width = out.len();
   if width <= 1 {
     out[0] = low[0];
@@ -99,19 +100,19 @@ fn copy_lower_line(iwt_transforms: &mut [WaveletTransform], level: usize) {
 pub(crate) struct WaveletTransform {
   /// Contains the decoded data from LL band
   /// or from a previous level decode.
-  band0_buf: Vec<i32>,
+  band0_buf: Vec<SafeInt<i32>>,
   /// Contains the decoded data for HL band of current level
-  band1_buf: Vec<i32>,
+  band1_buf: Vec<SafeInt<i32>>,
   /// Contains the decoded data for LH band of current level
-  band2_buf: Vec<i32>,
+  band2_buf: Vec<SafeInt<i32>>,
   /// Contains the decoded data for HH band of current level
-  band3_buf: Vec<i32>,
+  band3_buf: Vec<SafeInt<i32>>,
 
   /// Line buffers of the vertical inverse transform: `[0]` is the
   /// low-pass line, `[1]` and `[2]` are the previous and the current
   /// high-pass line, all after the horizontal inverse transform.
   /// `[3..8]` is a ring of 5 reconstructed lines, see `flt_tap_h`.
-  line_buf: [Vec<i32>; 8],
+  line_buf: [Vec<SafeInt<i32>>; 8],
   /// Current line position
   cur_line: usize,
   /// Count of lines in the ring `line_buf[3..8]` that are reconstructed but
@@ -133,14 +134,14 @@ impl WaveletTransform {
   pub(crate) fn new(height: usize, width: usize) -> Self {
     // Line buffers for inverse transformation
     let line_buf = [
-      vec![0; width],
-      vec![0; width],
-      vec![0; width],
-      vec![0; width],
-      vec![0; width],
-      vec![0; width],
-      vec![0; width],
-      vec![0; width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
+      vec![SafeInt::new(0); width],
     ];
     Self {
       // We use empty vectors, they will be replaced
@@ -158,7 +159,7 @@ impl WaveletTransform {
     }
   }
 
-  pub(super) fn getline(&mut self) -> &Vec<i32> {
+  pub(super) fn getline(&mut self) -> &Vec<SafeInt<i32>> {
     let result = &self.line_buf[(self.flt_tap_h as i32 - self.cur_h as i32 + 5) as usize % 5 + 3];
     debug_assert!(self.cur_h > 0);
     self.cur_h -= 1;
@@ -169,7 +170,7 @@ impl WaveletTransform {
   /// They are distinct mutable slices of the same length, so a loop over
   /// the width needs no bounds checks and its writes can't change the
   /// lines it reads.
-  fn lines<const N: usize>(&mut self, index: [usize; N]) -> [&mut [i32]; N] {
+  fn lines<const N: usize>(&mut self, index: [usize; N]) -> [&mut [SafeInt<i32>]; N] {
     let width = self.width;
     self
       .line_buf

@@ -31,6 +31,7 @@ use crate::pumps::BitPumpMSB;
 use crate::rawimage::CFAConfig;
 use crate::rawimage::RawPhotometricInterpretation;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
@@ -434,8 +435,8 @@ impl<'a> OrfDecoder<'a> {
       bittable[i] = b;
     }
 
-    let mut left: [i32; 2] = [0; 2];
-    let mut nw: [i32; 2] = [0; 2];
+    let mut left = [SafeInt::new(0_i32); 2];
+    let mut nw = [SafeInt::new(0_i32); 2];
     let skip = if bps == 14 { 8 } else { 7 };
     let mut pump = BitPumpMSB::new(&buf[skip..]);
 
@@ -468,33 +469,34 @@ impl<'a> OrfDecoder<'a> {
 
           acarry[s][0] = ((high << nbits) | pump.get_ibits(nbits)?) as i32;
           // Crafted data overflows the differences and predictions, they wrap
-          // around like the int of dcraw, only the low 16 bits are stored
-          let diff = (acarry[s][0] ^ sign).wrapping_add(acarry[s][1]);
-          acarry[s][1] = diff.wrapping_mul(3).wrapping_add(acarry[s][1]) >> 5;
+          // around like the int of dcraw in release builds, only the low 16
+          // bits are stored
+          let diff = SafeInt::new(acarry[s][0] ^ sign) + acarry[s][1];
+          acarry[s][1] = ((diff * 3 + acarry[s][1]) >> 5).get();
           acarry[s][2] = if acarry[s][0] > 16 { 0 } else { acarry[s][2] + 1 };
 
           if row < 2 || col < 2 {
             // We're in a border, special care is needed
             let pred = if row < 2 && col < 2 {
               // We're in the top left corner
-              0
+              SafeInt::new(0)
             } else if row < 2 {
               // We're going along the top border
               left[s]
             } else {
               // col < 2, we're at the start of a line
-              nw[s] = out[(row - 2) * width + (col + s)] as i32;
+              nw[s] = SafeInt::new(out[(row - 2) * width + (col + s)] as i32);
               nw[s]
             };
-            left[s] = pred.wrapping_add((diff << 2) | low);
-            out[row * width + (col + s)] = left[s] as u16;
+            left[s] = pred + ((diff << 2) | low);
           } else {
-            let up: i32 = out[(row - 2) * width + (col + s)] as i32;
+            let up = SafeInt::new(out[(row - 2) * width + (col + s)] as i32);
             let pred = predict(left[s], up, nw[s]);
-            left[s] = pred.wrapping_add((diff << 2) | low);
+            left[s] = pred + ((diff << 2) | low);
             nw[s] = up;
-            out[row * width + (col + s)] = left[s] as u16;
           }
+          // dcraw reports pixels with more bits than the samples as data error
+          out[row * width + (col + s)] = left[s].cast::<u16>().assert_bits(bps as u32).get();
         }
       }
     }
@@ -625,15 +627,15 @@ impl<'a> OrfDecoder<'a> {
 
 /// Prediction of a pixel of compressed ORF data from the pixels left, up and
 /// up left (`nw`) of it with the same color
-fn predict(left: i32, up: i32, nw: i32) -> i32 {
-  let left_minus_nw = left.wrapping_sub(nw);
-  let up_minus_nw = up.wrapping_sub(nw);
+fn predict(left: SafeInt<i32>, up: SafeInt<i32>, nw: SafeInt<i32>) -> SafeInt<i32> {
+  let left_minus_nw = left - nw;
+  let up_minus_nw = up - nw;
   // Check if sign is different, and one is not zero
-  if (left_minus_nw as i64) * (up_minus_nw as i64) < 0 {
+  if left_minus_nw.cast::<i64>() * up_minus_nw.cast::<i64>() < 0 {
     if left_minus_nw.unsigned_abs() > 32 || up_minus_nw.unsigned_abs() > 32 {
-      left.wrapping_add(up_minus_nw)
+      left + up_minus_nw
     } else {
-      left.wrapping_add(up) >> 1
+      (left + up) >> 1
     }
   } else if left_minus_nw.unsigned_abs() > up_minus_nw.unsigned_abs() {
     left
@@ -726,13 +728,17 @@ mod tests {
 
   #[test]
   fn prediction_of_extreme_values() {
+    let predict = |left, up, nw| predict(SafeInt::new(left), SafeInt::new(up), SafeInt::new(nw)).get();
     assert_eq!(predict(100, 120, 110), 110);
     assert_eq!(predict(100, 200, 110), 190);
     assert_eq!(predict(100, 90, 110), 90);
     assert_eq!(predict(100, 105, 110), 100);
-    // Values of crafted data wrap around instead of overflowing
-    for (left, up, nw) in [(i32::MAX, 0, -5), (i32::MIN, 100, 50), (i32::MIN, 0, 0), (i32::MAX, i32::MAX, i32::MIN)] {
-      predict(left, up, nw);
+    // Values of crafted data wrap around instead of overflowing, with
+    // SafeInt checks they panic
+    if !crate::safeint::CHECKS {
+      for (left, up, nw) in [(i32::MAX, 0, -5), (i32::MIN, 100, 50), (i32::MIN, 0, 0), (i32::MAX, i32::MAX, i32::MIN)] {
+        predict(left, up, nw);
+      }
     }
   }
 

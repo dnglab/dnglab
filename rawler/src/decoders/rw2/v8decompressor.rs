@@ -17,6 +17,7 @@ use crate::{
   pixarray::{DisjointRegionMut, ImageRegionMut, PixU16},
   pumps::{BitPump, BitPumpReverseBitsMSB, ByteStream, ByteStreamError},
   rawsource::RawSource,
+  safeint::SafeInt,
 };
 
 /// Defines the offsets for the start of a strip.
@@ -409,8 +410,8 @@ fn calc_gamma(params: &CF2Params, idx: u32) -> u16 {
 
   let point = gamma_points[idx];
   let slope = gamma_slopes[idx];
-  // Crafted parameters wrap around like in release builds
-  let mut tmp: u32 = x.wrapping_sub(slope & 0xFFFF);
+  // Crafted parameters wrap around in release builds
+  let mut tmp = SafeInt::new(x) - (slope & 0xFFFF);
   let result: u16;
 
   if (point & 0x1F) == 31 {
@@ -422,13 +423,13 @@ fn calc_gamma(params: &CF2Params, idx: u32) -> u16 {
       let result = ((slope >> 16) & 0xFFFF) as u16;
       return u16::min(result, clipping);
     } else if (point & 0x1F) != 0 {
-      tmp = tmp.wrapping_add(1 << ((point & 0x1F) - 1)) >> (point & 0x1F);
+      tmp = (tmp + (1 << ((point & 0x1F) - 1))) >> (point & 0x1F);
     }
   } else {
     tmp <<= point & 0xF;
   }
 
-  result = tmp.wrapping_add((slope >> 16) & 0xFFFF) as u16;
+  result = (tmp + ((slope >> 16) & 0xFFFF)).cast::<u16>().get();
   u16::min(result, clipping)
 }
 
@@ -542,23 +543,23 @@ fn decode_strip(buf: &[u8], params: &CF2Params, tables: &Tables, strip_id: usize
       };
 
       let delta2 = if shift_down != 0 { 1 << (shift_down - 1) } else { 0 };
-      let delta = delta1 + delta2;
+      let delta = SafeInt::new(delta1) + delta2;
 
       // For each col iteration, we write to ONE pixel of of 4-pixel group.
       let destpixel = &mut linebuf[col & !0x3..];
 
       if col & 3 == 2 {
         let val = state.current_base.coeff[1] as i32 + delta;
-        destpixel[1] = clamp(val, 0, state.datamax) as u16;
+        destpixel[1] = clamp(val.get(), 0, state.datamax) as u16;
       } else if col & 3 == 1 {
         let val = state.current_base.coeff[2] as i32 + delta;
-        destpixel[2] = clamp(val, 0, state.datamax) as u16;
+        destpixel[2] = clamp(val.get(), 0, state.datamax) as u16;
       } else if col & 3 != 0 {
         let val = state.current_base.coeff[3] as i32 + delta;
-        destpixel[3] = clamp(val, 0, state.datamax) as u16;
+        destpixel[3] = clamp(val.get(), 0, state.datamax) as u16;
       } else {
         let val = state.current_base.coeff[0] as i32 + delta;
-        destpixel[0] = clamp(val, 0, state.datamax) as u16;
+        destpixel[0] = clamp(val.get(), 0, state.datamax) as u16;
       }
 
       if col & 3 == 3 {
@@ -654,8 +655,11 @@ mod tests {
     let mut params = params();
     params.gamma_point = vec![0x10, 0x1e, 0x0f, 0x1f, 0x05, 0x13];
     params.gamma_slope = vec![0xffff_ffff, 0xffff_0001, 2, 3, 0xffff, 0xffff];
-    for idx in [0, 1, 0x8000, 0xffff, 0x1_ffff] {
-      calc_gamma(&params, idx);
+    // With SafeInt checks, the overflows of the crafted parameters panic
+    if !crate::safeint::CHECKS {
+      for idx in [0, 1, 0x8000, 0xffff, 0x1_ffff] {
+        calc_gamma(&params, idx);
+      }
     }
   }
 }
