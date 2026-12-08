@@ -46,7 +46,7 @@ impl<'a> Decompressor<'a, u16> for LJpegDecompressor {
       return Err("LJPEG: lines of 0 samples can't be decoded".to_string());
     }
     let decompressor = LjpegDecompressor::new_full(src, self.dng_bug, false)?;
-    let mut pixbuf = PixU16::new(decompressor.width(), decompressor.height());
+    let mut pixbuf = PixU16::try_new(decompressor.width(), decompressor.height())?;
 
     decompressor.decode(pixbuf.pixels_mut(), 0, decompressor.width(), decompressor.width(), decompressor.height(), false)?;
 

@@ -15,7 +15,6 @@ use std::convert::TryFrom;
 use crate::RawImage;
 use crate::RawLoader;
 use crate::RawlerError;
-use crate::alloc_image_plain;
 use crate::analyze::FormatDump;
 use crate::bits::LookupTable;
 use crate::decompressors::ljpeg::*;
@@ -115,7 +114,11 @@ impl<'a> Decoder for Cr2Decoder<'a> {
       debug!("CR2 ljpeg components: {}", decompressor.components());
       debug!("CR2 final cpp: {}", cpp);
       debug!("CR2 dimension: {},{}", width / cpp, height);
-      let mut ljpegout = alloc_image_plain!(width, height, dummy);
+      let mut ljpegout = if dummy {
+        PixU16::new_uninit(width, height)
+      } else {
+        PixU16::try_new(width, height)?
+      };
       if !dummy {
         decompressor
           .decode(ljpegout.pixels_mut(), 0, width, width, height, dummy)
@@ -177,7 +180,11 @@ impl<'a> Decoder for Cr2Decoder<'a> {
           }
            */
         } else {
-          let mut out = alloc_image_plain!(width, height, dummy);
+          let mut out = if dummy {
+            PixU16::new_uninit(width, height)
+          } else {
+            PixU16::try_new(width, height)?
+          };
           if !dummy {
             // The stripe count comes from the file, there are fewer stripes than samples in a row
             let stripes = canoncol.value.force_usize(0);
