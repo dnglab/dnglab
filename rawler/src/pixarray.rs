@@ -3,13 +3,16 @@ use std::ops::Range;
 use itertools::Itertools;
 use multiversion::multiversion;
 use rayon::prelude::*;
+use zerocopy::FromZeros;
 
 use crate::{
   decompressors::decompress_lines_fn,
   imgop::{Dim2, Point, Rect},
 };
 
-pub trait SubPixel: Default + std::fmt::Debug + Clone + Copy + Send + Sync {
+/// A sample of an image. Its value of zero bytes is 0, so images can be
+/// allocated as zeroed memory.
+pub trait SubPixel: Default + std::fmt::Debug + Clone + Copy + Send + Sync + FromZeros {
   fn as_f32(self) -> f32;
   fn as_u16(self) -> u16;
 }
@@ -101,11 +104,15 @@ where
   pub fn try_new(width: usize, height: usize) -> std::result::Result<Self, AllocError> {
     let err = AllocError { width, height };
     let len = width.checked_mul(height).ok_or(err)?;
-    // Only find out whether the allocation succeeds: `vec!` below gets
-    // zeroed memory without writing it, which filling this one would do.
-    // (Memory that another thread takes in between still aborts.)
-    Vec::<T>::new().try_reserve_exact(len).map_err(|_| err)?;
-    Ok(Self::new(width, height))
+    // Zeroed memory in a single allocation that can fail, without a pass
+    // that writes it
+    let data = T::new_vec_zeroed(len).map_err(|_| err)?;
+    Ok(Self {
+      data,
+      width,
+      height,
+      initialized: true,
+    })
   }
 
   /// An image of the given size without pixel data, for dummy decodes. It
