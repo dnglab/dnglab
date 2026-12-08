@@ -117,6 +117,7 @@ impl<'a> Decoder for Cr2Decoder<'a> {
       let mut ljpegout = if dummy {
         PixU16::new_uninit(width, height)
       } else {
+        decompressor.check_data_holds(width, height).map_err(RawlerError::decoder_failed)?;
         PixU16::try_new(width, height)?
       };
       if !dummy {

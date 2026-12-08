@@ -46,6 +46,7 @@ impl<'a> Decompressor<'a, u16> for LJpegDecompressor {
       return Err("LJPEG: lines of 0 samples can't be decoded".to_string());
     }
     let decompressor = LjpegDecompressor::new_full(src, self.dng_bug, false)?;
+    decompressor.check_data_holds(decompressor.width(), decompressor.height())?;
     let mut pixbuf = PixU16::try_new(decompressor.width(), decompressor.height())?;
 
     decompressor.decode(pixbuf.pixels_mut(), 0, decompressor.width(), decompressor.width(), decompressor.height(), false)?;
@@ -316,6 +317,25 @@ impl<'a> LjpegDecompressor<'a> {
     })
   }
 
+  /// An error if the data can't hold an image of `width` x `height`
+  /// samples. Each Huffman code has at least 1 bit and gives at most 2
+  /// samples (YUV 4:2:0 gives 12 samples for 6 codes), so the data holds at
+  /// most 16 samples per byte. Decoders check a size from the file with it
+  /// before they allocate the image: decoding a damaged size would only fill
+  /// the memory with padding.
+  pub fn check_data_holds(&self, width: usize, height: usize) -> Result<(), String> {
+    let max_samples = self.buffer.len().saturating_mul(16);
+    if width.checked_mul(height).is_none_or(|samples| samples > max_samples) {
+      return Err(format!(
+        "ljpeg: an image of {}x{} samples needs more than the {} bytes of data",
+        width,
+        height,
+        self.buffer.len()
+      ));
+    }
+    Ok(())
+  }
+
   fn get_next_marker(input: &mut ByteStream, allowskip: bool) -> Result<u8, String> {
     if !allowskip {
       let fill = input.get_u8()?;
@@ -444,6 +464,7 @@ impl<'a> LjpegDecompressor<'a> {
     if width == 0 || height == 0 || !width.is_multiple_of(2) {
       return Err(format!("MOS: can't decode Leaf data of {}x{} pixels", width, height));
     }
+    self.check_data_holds(width, height)?;
     let mut offsets = vec![0_usize; 1];
     let mut input = ByteStream::new(self.buffer, Endian::Big);
 
@@ -595,6 +616,28 @@ mod tests {
     let mut out = vec![0; 4 * 2];
     ljpeg.decode(&mut out, 0, 4, 4, 2, false)?;
     assert_eq!(out, vec![32768; 4 * 2]);
+    Ok(())
+  }
+
+  #[test]
+  fn image_larger_than_the_data_is_an_error() -> Result<(), String> {
+    // 66 bytes follow SOS, enough for 16 samples per byte
+    let data = stream(&[dht(0), sof(16, 4, 2, &[(1, 0x11)]), sos(&[(1, 0)], 1, 0)]);
+    let ljpeg = LjpegDecompressor::new(&data)?;
+    ljpeg.check_data_holds(1056, 1)?;
+    assert!(ljpeg.check_data_holds(1057, 1).is_err());
+    assert!(ljpeg.check_data_holds(usize::MAX, 2).is_err());
+    let err = ljpeg.check_data_holds(65535, 65535).err();
+    assert_eq!(
+      err.as_deref(),
+      Some("ljpeg: an image of 65535x65535 samples needs more than the 66 bytes of data")
+    );
+    // A damaged frame size is rejected before its image is allocated
+    let data = stream(&[dht(0), sof(16, 65535, 65535, &[(1, 0x11), (2, 0x11)]), sos(&[(1, 0), (2, 0)], 1, 0)]);
+    let mut out = vec![0; 4 * 2];
+    assert!(LJpegDecompressor::new().decompress(&data, 0, lines::<4>(&mut out), 4).is_err());
+    let err = LjpegDecompressor::new(&data)?.decode_leaf(65534, 65535).err();
+    assert!(err.as_ref().is_some_and(|err| err.contains("needs more than")), "{:?}", err);
     Ok(())
   }
 
