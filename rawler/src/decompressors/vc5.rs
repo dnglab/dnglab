@@ -26,7 +26,13 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use crate::decompressors::{Decompressor, LineIteratorMut};
+use crate::bits::Endian;
+use crate::formats::tiff::{IFD, Value};
+use crate::pixarray::Pix2D;
+use crate::pumps::{BitPump, BitPumpMSB, ByteStream};
+use crate::rawsource::RawSource;
+use crate::tags::TiffCommonTag;
+use crate::{RawlerError, Result};
 
 /// Number of channels: the four planes of the 2x2 Bayer pattern.
 const NUM_CHANNELS: usize = 4;
@@ -69,7 +75,7 @@ mod tag {
 /// Which 2x2 pattern the mosaic starts with. VC-5 codes RGGB; GBRG is
 /// the same data a row further down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Vc5Phase {
+enum Vc5Phase {
   Rggb,
   Gbrg,
 }
@@ -77,7 +83,7 @@ pub enum Vc5Phase {
 impl Vc5Phase {
   /// The phase of a 2x2 pattern of colors, row by row, 0 red, 1 green,
   /// 2 blue. `None` for a pattern VC-5 does not code.
-  pub fn from_colors(colors: [u32; 4]) -> Option<Self> {
+  fn from_colors(colors: [u32; 4]) -> Option<Self> {
     match colors {
       [0, 1, 1, 2] => Some(Self::Rggb),
       [1, 2, 0, 1] => Some(Self::Gbrg),
@@ -87,7 +93,7 @@ impl Vc5Phase {
 }
 
 /// Decompressor for a VC-5 bitstream that holds a whole Bayer image.
-pub struct Vc5Decompressor {
+struct Vc5Decompressor {
   phase: Vc5Phase,
   /// Inverse log curve: from the 12-bit reconstructed values to the
   /// output bit depth.
@@ -98,7 +104,7 @@ pub struct Vc5Decompressor {
 impl Vc5Decompressor {
   /// A decompressor for an image of `phase` whose samples go up to
   /// `white_level`, the DNG WhiteLevel, which sets the output bit depth.
-  pub fn new(white_level: u32, phase: Vc5Phase) -> std::result::Result<Self, String> {
+  fn new(white_level: u32, phase: Vc5Phase) -> std::result::Result<Self, String> {
     if white_level == 0 || white_level > u32::from(u16::MAX) {
       return Err(format!("VC-5: white level {} is invalid", white_level));
     }
@@ -198,24 +204,84 @@ impl Vc5Decompressor {
   }
 }
 
-impl<'a> Decompressor<'a, u16> for Vc5Decompressor {
-  /// Decodes the whole image: `lines` must be all rows of it.
-  fn decompress(&self, src: &[u8], skip_rows: usize, lines: impl LineIteratorMut<'a, u16>, line_width: usize) -> std::result::Result<(), String> {
-    if skip_rows != 0 {
-      return Err("VC-5: the image can only be decoded as a whole".to_string());
+impl Vc5Decompressor {
+  /// Decodes the bitstream `src` into `out`, a `width` x `height` image.
+  fn decompress(&self, src: &[u8], out: &mut [u16], width: usize, height: usize) -> std::result::Result<(), String> {
+    if width == 0 || out.len() != width * height {
+      return Err(format!("VC-5: {} samples are no {}x{} image", out.len(), width, height));
     }
-    let lines: Vec<&mut [u16]> = lines.collect();
-    if lines.iter().any(|line| line.len() < line_width) {
-      return Err("VC-5: a line is shorter than the image".to_string());
-    }
-    let channels = self.decode(src, line_width, lines.len())?;
-    self.combine(&channels, lines, line_width);
+    let channels = self.decode(src, width, height)?;
+    self.combine(&channels, out.chunks_exact_mut(width).collect(), width);
     Ok(())
   }
+}
 
-  fn can_skip_rows(&self) -> bool {
-    false
+/// Decodes the raw image of a GPR file: the IFD's one tile is a VC-5
+/// bitstream of the whole image. The output depth follows the
+/// WhiteLevel, the pattern the CFAPattern at the top left of the stored
+/// image.
+pub fn decompress_vc5(rawsource: &RawSource, ifd: &IFD, bits: u32, dummy: bool) -> Result<Pix2D<u16>> {
+  let tag = |tag: TiffCommonTag| -> Result<&Value> {
+    ifd
+      .get_entry(tag)
+      .map(|entry| &entry.value)
+      .ok_or_else(|| decoder_error!("VC-5: couldn't find tag {:?}", tag))
+  };
+  let width = tag(TiffCommonTag::ImageWidth)?.force_usize(0);
+  let height = tag(TiffCommonTag::ImageLength)?.force_usize(0);
+  let twidth = tag(TiffCommonTag::TileWidth)?.force_usize(0);
+  let tlength = tag(TiffCommonTag::TileLength)?.force_usize(0);
+  // VC-5 codes sizes in 16 bits: refuse a larger image before it is
+  // allocated.
+  if width > usize::from(u16::MAX) || height > usize::from(u16::MAX) {
+    return Err(decoder_error!("VC-5: an image of {}x{} is too large", width, height));
   }
+  if (twidth, tlength) != (width, height) {
+    return Err(decoder_error!(
+      "VC-5: tiles of {}x{} in an image of {}x{} are not supported",
+      twidth,
+      tlength,
+      width,
+      height
+    ));
+  }
+  let cpp = ifd.get_entry(TiffCommonTag::SamplesPerPixel).map(|entry| entry.force_usize(0)).unwrap_or(1);
+  if cpp != 1 {
+    return Err(decoder_error!("VC-5: {} samples per pixel are not supported", cpp));
+  }
+  let tiles = ifd.tile_data(rawsource)?;
+  let [src] = tiles.as_slice() else {
+    return Err(decoder_error!("VC-5: {} tiles, expected one", tiles.len()));
+  };
+
+  let white_level = match ifd.get_entry(TiffCommonTag::WhiteLevel) {
+    Some(entry) => entry.force_u32(0),
+    None => (1u32 << bits.min(16)) - 1,
+  };
+  let pattern = tag(TiffCommonTag::CFAPattern)?;
+  let dim = ifd
+    .get_entry(TiffCommonTag::CFARepeatPatternDim)
+    .map(|dim| (dim.force_usize(0), dim.force_usize(1)))
+    .unwrap_or((2, 2));
+  if dim != (2, 2) || pattern.count() != 4 {
+    return Err(decoder_error!("VC-5: a CFA pattern of {}x{} is not supported", dim.0, dim.1));
+  }
+  // The DNG CFAPattern starts at the ActiveArea's top left corner.
+  let (top, left) = ifd
+    .get_entry(TiffCommonTag::ActiveArea)
+    .map(|area| (area.force_usize(0) % 2, area.force_usize(1) % 2))
+    .unwrap_or((0, 0));
+  let color = |row: usize, col: usize| pattern.force_u32(((row + top) % 2) * 2 + (col + left) % 2);
+  let colors = [color(0, 0), color(0, 1), color(1, 0), color(1, 1)];
+  let phase = Vc5Phase::from_colors(colors).ok_or_else(|| decoder_error!("VC-5: CFA pattern {:?} is not supported", colors))?;
+  let dc = Vc5Decompressor::new(white_level, phase).map_err(RawlerError::decoder_failed)?;
+
+  if dummy {
+    return Ok(Pix2D::new_uninit(width, height));
+  }
+  let mut out = Pix2D::new(width, height);
+  dc.decompress(src, &mut out.data, width, height).map_err(RawlerError::decoder_failed)?;
+  Ok(out)
 }
 
 /// The inverse log curve for `output_bits`: 4096 values from 0 to the
@@ -381,31 +447,6 @@ struct Stream<'a> {
   prescale: [[u16; NUM_LEVELS + 1]; NUM_CHANNELS],
 }
 
-/// A big-endian reader over the bitstream's 16-bit words.
-struct ByteReader<'a> {
-  data: &'a [u8],
-  pos: usize,
-}
-
-impl<'a> ByteReader<'a> {
-  fn u16(&mut self) -> std::result::Result<u16, String> {
-    let bytes = self.take(2)?;
-    Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
-  }
-
-  fn take(&mut self, len: usize) -> std::result::Result<&'a [u8], String> {
-    let end = self.pos.checked_add(len).filter(|end| *end <= self.data.len());
-    match end {
-      Some(end) => {
-        let bytes = &self.data[self.pos..end];
-        self.pos = end;
-        Ok(bytes)
-      }
-      None => Err("VC-5: the bitstream ends early".to_string()),
-    }
-  }
-}
-
 /// Maps a subband number to its (level, band).
 fn subband_place(subband: u16) -> (usize, usize) {
   match subband {
@@ -418,8 +459,15 @@ fn subband_place(subband: u16) -> (usize, usize) {
 
 /// Reads the tags of a VC-5 bitstream and finds its bands.
 fn parse<'a>(src: &'a [u8], width: usize, height: usize, dims: &[(usize, usize); NUM_LEVELS + 1]) -> std::result::Result<Stream<'a>, String> {
-  let mut rd = ByteReader { data: src, pos: 0 };
-  let magic = rd.take(4)?;
+  const ENDS_EARLY: &str = "VC-5: the bitstream ends early";
+  let mut rd = ByteStream::new(src, Endian::Big);
+  // The next `len` bytes of the bitstream.
+  let take = move |rd: &mut ByteStream, len: usize| -> std::result::Result<&'a [u8], String> {
+    let start = rd.get_pos();
+    rd.consume_bytes(len).map_err(|_| ENDS_EARLY)?;
+    Ok(&src[start..start + len])
+  };
+  let magic = take(&mut rd, 4)?;
   if magic != b"VC-5" {
     return Err("VC-5: not a VC-5 bitstream".to_string());
   }
@@ -437,8 +485,8 @@ fn parse<'a>(src: &'a [u8], width: usize, height: usize, dims: &[(usize, usize);
 
   let done = |valid: &[[u8; NUM_LEVELS + 1]; NUM_CHANNELS]| valid.iter().all(|ch| ch[1] == 0b1111);
   while !done(&valid) {
-    let mut tag = rd.u16()? as i16;
-    let val = rd.u16()?;
+    let mut tag = rd.get_u16().map_err(|_| ENDS_EARLY)? as i16;
+    let val = rd.get_u16().map_err(|_| ENDS_EARLY)?;
     let mut optional = tag < 0;
     if optional {
       tag = tag.wrapping_neg();
@@ -495,7 +543,7 @@ fn parse<'a>(src: &'a [u8], width: usize, height: usize, dims: &[(usize, usize);
           size = usize::from(val);
         }
         if tag & tag::LARGE_CODEBLOCK == tag::LARGE_CODEBLOCK {
-          let data = rd.take(size * 4)?;
+          let data = take(&mut rd, size.saturating_mul(4))?;
           let sb = subband.take().ok_or("VC-5: a codeblock without a subband number")?;
           let (level, band) = subband_place(sb);
           if valid[channel][level] & (1 << band) != 0 {
@@ -536,61 +584,11 @@ fn parse<'a>(src: &'a [u8], width: usize, height: usize, dims: &[(usize, usize);
         if !optional {
           return Err(format!("VC-5: unknown tag 0x{:04x}", tag as u16));
         }
-        rd.take(size * 4)?;
+        take(&mut rd, size.saturating_mul(4))?;
       }
     }
   }
   Ok(stream)
-}
-
-/// An MSB first bit reader. Past the end it reads zeros; the caller checks
-/// how far it read, with `within`.
-struct BitReader<'a> {
-  data: &'a [u8],
-  pos: usize,
-  buf: u64,
-  bits: u32,
-}
-
-impl<'a> BitReader<'a> {
-  fn new(data: &'a [u8]) -> Self {
-    Self { data, pos: 0, buf: 0, bits: 0 }
-  }
-
-  #[inline(always)]
-  fn fill(&mut self) {
-    while self.bits <= 56 {
-      let byte = self.data.get(self.pos).copied().unwrap_or(0);
-      self.pos += 1;
-      self.buf |= u64::from(byte) << (56 - self.bits);
-      self.bits += 8;
-    }
-  }
-
-  /// The next `n` bits, 1 to 32, without taking them.
-  #[inline(always)]
-  fn peek(&mut self, n: u32) -> u32 {
-    self.fill();
-    (self.buf >> (64 - n)) as u32
-  }
-
-  #[inline(always)]
-  fn skip(&mut self, n: u32) {
-    self.buf <<= n;
-    self.bits -= n;
-  }
-
-  #[inline(always)]
-  fn get(&mut self, n: u32) -> u32 {
-    let v = self.peek(n);
-    self.skip(n);
-    v
-  }
-
-  /// Whether no more bits were read than the data has.
-  fn within(&self) -> bool {
-    (self.pos * 8 - self.bits as usize) <= self.data.len() * 8
-  }
 }
 
 /// Whether `data` holds a low pass band of `width` x `height` samples of
@@ -607,9 +605,9 @@ fn check_lowpass_len(data: &[u8], width: usize, height: usize, precision: u16) -
 fn decode_lowpass(data: &[u8], width: usize, height: usize, precision: u16) -> std::result::Result<Plane, String> {
   check_lowpass_len(data, width, height, precision)?;
   let mut plane = Plane::new(width, height);
-  let mut rd = BitReader::new(data);
+  let mut rd = BitPumpMSB::new(data);
   for v in plane.data.iter_mut() {
-    *v = rd.get(u32::from(precision)) as i16;
+    *v = rd.get_bits(u32::from(precision))? as i16;
   }
   Ok(plane)
 }
@@ -632,16 +630,11 @@ fn decode_highpass(codes: &PrefixCode, data: &[u8], width: usize, height: usize,
   // The data bounds the band before anything is allocated.
   check_highpass_len(data, width, height)?;
   let mut plane = Plane::new(width, height);
-  let mut rd = BitReader::new(data);
+  let mut rd = BitPumpMSB::new(data);
   let total = plane.data.len();
   let mut at = 0;
   while at < total {
     let (value, count) = codes.read_run(&mut rd)?;
-    // Past the data the reader gives zeros, and a zero code is a run of
-    // one: stop at once rather than fill the rest of the band with them.
-    if !rd.within() {
-      return Err("VC-5: a high pass band reads past its end".to_string());
-    }
     let value = value.checked_mul(quant).ok_or("VC-5: a value overflows its quantization")?;
     if count == 0 {
       return Err("VC-5: the end of a band inside it".to_string());
@@ -656,9 +649,6 @@ fn decode_highpass(codes: &PrefixCode, data: &[u8], width: usize, height: usize,
   let (value, count) = codes.read_run(&mut rd)?;
   if value != MARKER_BAND_END || count != 0 {
     return Err("VC-5: no end marker after a band".to_string());
-  }
-  if !rd.within() {
-    return Err("VC-5: a high pass band reads past its end".to_string());
   }
   Ok(plane)
 }
@@ -707,10 +697,13 @@ impl PrefixCode {
     Self { lut, long, entries }
   }
 
-  /// Reads one run: its signed value and its length.
+  /// Reads one run: its signed value and its length. A band ends in the
+  /// end marker, the longest code, so a valid band always has a whole
+  /// code to peek: running out of data is an error.
   #[inline(always)]
-  fn read_run(&self, rd: &mut BitReader) -> std::result::Result<(i16, usize), String> {
-    let peek = rd.peek(MAX_CODE_BITS);
+  fn read_run(&self, rd: &mut impl BitPump) -> std::result::Result<(i16, usize), String> {
+    const PAST_END: &str = "VC-5: a high pass band reads past its end";
+    let peek = rd.peek_bits(MAX_CODE_BITS).map_err(|_| PAST_END)?;
     let (size, entry) = self.lut[(peek >> (MAX_CODE_BITS - LUT_BITS)) as usize];
     let (size, entry) = if entry != 0 {
       (u32::from(size), usize::from(entry - 1))
@@ -719,11 +712,11 @@ impl PrefixCode {
         .find_map(|size| self.long[size as usize].get(&(peek >> (MAX_CODE_BITS - size))).map(|e| (size, usize::from(*e))))
         .ok_or("VC-5: an invalid code")?
     };
-    rd.skip(size);
+    rd.consume_bits(size);
     let (mut value, count) = self.entries[entry];
     // A sign bit follows each value but zero, and but the end marker (the
     // only run of length zero), which ends the band's bits.
-    if value != 0 && count != 0 && rd.get(1) != 0 {
+    if value != 0 && count != 0 && rd.get_bits(1).map_err(|_| PAST_END)? != 0 {
       value = -value;
     }
     Ok((value, usize::from(count)))
@@ -822,7 +815,7 @@ mod tests {
   fn decode_stream(src: &[u8], phase: Vc5Phase, width: usize, height: usize) -> std::result::Result<Vec<u16>, String> {
     let dc = Vc5Decompressor::new(16383, phase)?;
     let mut out = vec![0u16; width * height];
-    dc.decompress(src, 0, out.chunks_exact_mut(width), width)?;
+    dc.decompress(src, &mut out, width, height)?;
     Ok(out)
   }
 
@@ -873,10 +866,10 @@ mod tests {
   }
 
   #[test]
-  fn only_whole_images() {
+  fn the_output_must_be_the_whole_image() {
     let dc = Vc5Decompressor::new(16383, Vc5Phase::Rggb).unwrap();
-    let mut out = vec![0u16; SYNTH_WIDTH * SYNTH_HEIGHT];
-    assert!(dc.decompress(SYNTH_VC5, 2, out.chunks_mut(SYNTH_WIDTH), SYNTH_WIDTH).is_err());
+    let mut out = vec![0u16; SYNTH_WIDTH * (SYNTH_HEIGHT - 2)];
+    assert!(dc.decompress(SYNTH_VC5, &mut out, SYNTH_WIDTH, SYNTH_HEIGHT).is_err());
   }
 
   #[test]
@@ -940,11 +933,14 @@ mod tests {
         };
         let word = (word << (64 - len)) | ((1u64 << (64 - len)) - 1);
         let bytes = word.to_be_bytes();
-        let mut rd = BitReader::new(&bytes);
+        let mut rd = BitPumpMSB::new(&bytes);
         let (got, run) = codes.read_run(&mut rd).unwrap();
         let expected = if signed && sign == 1 { -decompand(value) } else { decompand(value) };
         assert_eq!((got, run), (expected, usize::from(count)), "code {:x} of {} bits", bits, size);
-        assert_eq!(rd.pos * 8 - rd.bits as usize >= len as usize, true);
+        // Exactly the code and its sign were read: the ones are left.
+        assert_eq!(rd.get_bits(32), Ok(u32::MAX));
+        assert_eq!(rd.get_bits(32 - len), Ok((1 << (32 - len)) - 1));
+        assert!(rd.get_bits(1).is_err());
       }
     }
   }
