@@ -112,6 +112,7 @@ minus the dark signal. Steps that don't expect linear reference values, such as
 | `WhiteBalance` | Apply the white balance |
 | `AutoWhiteBalance` | Estimate a missing white balance from the image data, instead of D65 |
 | `Calibrate` | Map camera values to the output color space |
+| `HueSatMap` | Apply the ProfileHueSatMap of the camera profile |
 | `ProfileRender` | Apply the rendering tables of the camera profile |
 | `ToneCurve` | Apply the default tone curve (a profile tone curve replaces it) |
 | `CropDefault` | Crop to the DefaultCrop |
@@ -349,8 +350,10 @@ these steps for each pixel:
 
    **With a ProfileHueSatMap or a camera profile render**, the matrix maps to
    linear ProPhoto RGB (D50). The ProfileHueSatMap, interpolated like the
-   matrices, is applied first, to the values divided by the gain. Values above
-   white keep their ratios if the map has no value divisions.
+   matrices, is applied first, to the values divided by the gain. Unlike in the
+   DNG SDK, they are not clipped to white first, which would change the hue and
+   saturation the map is looked up at. Values above white keep their ratios if
+   the map has no value divisions.
 
    The profile render (`ProfileRender`, see
    [`profile_render/`](../rawler/src/dng/profile_render/)) then applies its
@@ -554,6 +557,7 @@ exposure. An explicit `--exposure` still applies.
 - `--steps` and `--skip-steps` give intermediate results. For example,
   `--skip-steps baselineexposure,profilerender,tonecurve,transferfunction
   --color-space prophoto` writes linear ProPhoto RGB before the profile render.
+  With `huesatmap`, it is the matrix alone.
 - `--skip-steps all` writes the raw image in raw values, for example a dark
   frame for `--dark-frame`: `dnglab process-raw --skip-steps all dark.CR2 dark.pgm`.
 - `--highlights clip`, no noise reduction (`--denoise-luma 0 --denoise-chroma 0`)

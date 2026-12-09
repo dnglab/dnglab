@@ -803,15 +803,13 @@ mod tests {
   fn forward_matrix_d50_develops_like_forward_matrix() {
     use crate::imgop::{
       chromatic_adaption::bradford_adaption_matrix,
-      xyz::{SRGB_TO_XYZ_D65, XYZ_TO_SRGB_D65},
+      color::{OutputSpace, camera_to_output},
     };
 
     let forward_matrix = iiq_forward_matrix();
-    let profile = CameraProfile::from_forward_matrix_d50(&forward_matrix, &[0.31, 1.0, 0.76]).expect("profile");
-    let color_matrix = transform_1d::<3, 3>(profile.color_matrix[0].as_ref().expect("color matrix")).expect("3x3 matrix");
-    // Camera to sRGB as calculated by camera_to_output(): Bradford adaption to D65, then normalized
-    let xyz2cam = adapt_xyz2cam_bradford(&Illuminant::D50, &Illuminant::D65, &color_matrix);
-    let developed = pseudo_inverse(normalize(multiply(&xyz2cam, &SRGB_TO_XYZ_D65)));
+    let neutral = [0.31, 1.0, 0.76];
+    let profile = CameraProfile::from_forward_matrix_d50(&forward_matrix, &neutral).expect("profile");
+    let (developed, _) = camera_to_output(&profile.unpack(None), None, &neutral.map(|v| 1.0 / v), OutputSpace::Srgb);
     let expected = multiply(
       &XYZ_TO_SRGB_D65,
       &multiply(&bradford_adaption_matrix(&Illuminant::D50, &Illuminant::D65), &forward_matrix),

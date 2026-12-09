@@ -8,11 +8,9 @@ use crate::{
   imgop::{
     chromatic_adaption::bradford_adaption_xyz,
     matrix::{diagonal, identity, invert, multiply, multiply_vector, pseudo_inverse, transform_1d},
-    xyz::{CIE_1931_TRISTIMULUS_D50, Illuminant, xy_to_XYZ},
+    xyz::{CIE_1931_TRISTIMULUS_D50, CIE_1931_WHITE_POINT_D50, Illuminant, xy_to_XYZ},
   },
 };
-
-const D50_XY: [f32; 2] = [0.3457, 0.3585];
 
 /// Isotemperature lines (reciprocal megakelvin, u, v, slope), Wyszecki & Stiles, Color Science
 const ROBERTSON: [[f64; 4]; 31] = [
@@ -110,7 +108,7 @@ fn calibration<'a, const N: usize>(slots: &'a [CalibrationSlot<'a>], analog_bala
     let cc = slot.camera_calibration.and_then(|m| transform_1d::<N, N>(m)).unwrap_or(identity());
     // Scaled so that D50 maps to a largest camera value of 1.0, like the DNG SDK
     let cm = transform_1d::<N, 3>(slot.color_matrix)?;
-    let max = multiply_vector(&cm, &xy_to_XYZ(D50_XY[0], D50_XY[1])).into_iter().fold(f32::MIN, f32::max);
+    let max = multiply_vector(&cm, &CIE_1931_TRISTIMULUS_D50).into_iter().fold(f32::MIN, f32::max);
     let scale = if (0.99..=1.01).contains(&max) { 1.0 } else { 1.0 / max };
     add(&mut c.xyz_to_camera, multiply(&ab, &multiply(&cc, &cm)), weight * scale);
     add(&mut c.abcc, cc, *weight);
@@ -133,7 +131,7 @@ fn calibration<'a, const N: usize>(slots: &'a [CalibrationSlot<'a>], analog_bala
 
 /// White x-y chromaticity of the camera `neutral`, iterated as the interpolation depends on it
 pub fn neutral_to_xy<const N: usize>(slots: &[CalibrationSlot<'_>], analog_balance: &[f32; N], neutral: &[f32; N]) -> Option<[f32; 2]> {
-  let mut white = D50_XY;
+  let mut white = CIE_1931_WHITE_POINT_D50.into();
   for _ in 0..30 {
     let [x, y, z] = multiply_vector(&pseudo_inverse(calibration(slots, analog_balance, white)?.xyz_to_camera), neutral);
     let next = [x / (x + y + z), y / (x + y + z)];
@@ -160,13 +158,17 @@ pub fn camera_to_xyz_d50<const N: usize>(
 ) -> Option<([[f32; N]; 3], Option<HueSatMap>)> {
   let white = neutral_to_xy(slots, analog_balance, neutral)?;
   let c = calibration(slots, analog_balance, white)?;
-  let camera_to_xyz = match c.forward_matrix {
-    // FM * D * Inverse(AB * CC), D white balances the reference neutral
-    Some(fm) => {
-      let abcc_inv = invert(&c.abcc)?;
-      let reference_neutral = multiply_vector(&abcc_inv, neutral);
-      multiply(&fm, &multiply(&diagonal(&reference_neutral.map(|v| 1.0 / v)), &abcc_inv))
-    }
+  // FM * D * Inverse(AB * CC), D white balances the reference neutral
+  let forward = c.forward_matrix.and_then(|fm| {
+    let abcc_inv = invert(&c.abcc)?;
+    let reference_neutral = multiply_vector(&abcc_inv, neutral);
+    finite(multiply(&fm, &multiply(&diagonal(&reference_neutral.map(|v| 1.0 / v)), &abcc_inv)))
+  });
+  if c.forward_matrix.is_some() && forward.is_none() {
+    log::warn!("Invalid ForwardMatrix result for camera neutral {:?}, using ColorMatrix", neutral);
+  }
+  let camera_to_xyz = match forward {
+    Some(camera_to_xyz) => camera_to_xyz,
     // CA * Inverse(XYZtoCamera), CA adapts the white to D50
     None if white[1] > 0.0 => {
       let xyz = multiply(
@@ -187,7 +189,11 @@ pub fn camera_to_xyz_d50<const N: usize>(
     [] => None,
   }
   .and_then(|data: Vec<f32>| HueSatMap::new(profile.hue_sat_map_dims?, &data, profile.hue_sat_map_encoding));
-  matrix.as_flattened().iter().all(|v| v.is_finite()).then_some((matrix, hue_sat_map))
+  finite(matrix).map(|matrix| (matrix, hue_sat_map))
+}
+
+fn finite<const R: usize, const C: usize>(matrix: [[f32; C]; R]) -> Option<[[f32; C]; R]> {
+  matrix.as_flattened().iter().all(|v| v.is_finite()).then_some(matrix)
 }
 
 #[cfg(test)]
@@ -280,5 +286,47 @@ mod tests {
         assert!((v - expected).abs() < 1e-3, "{:?} != {:?}", matrix, case.camera_to_pcs);
       }
     }
+  }
+
+  const COLOR_MATRIX_A: [f32; 9] = [1.126, -0.5701, 0.0384, -0.3524, 1.0833, 0.311, -0.0024, 0.0612, 0.7273];
+  const COLOR_MATRIX_D65: [f32; 9] = [0.9396, -0.2597, -0.1207, -0.4408, 1.2296, 0.2369, -0.0505, 0.1575, 0.6077];
+
+  #[test]
+  fn hue_sat_map_of_the_white() {
+    let profile = CameraProfile {
+      calibration_illuminant: [Some(Illuminant::D65), Some(Illuminant::A), None],
+      color_matrix: [Some(COLOR_MATRIX_D65.to_vec()), Some(COLOR_MATRIX_A.to_vec()), None],
+      hue_sat_map_dims: Some([2, 2, 1]),
+      hue_sat_map_data: [Some([0.0, 1.0, 1.0].repeat(4)), Some([60.0, 1.0, 1.0].repeat(4)), None],
+      ..Default::default()
+    };
+    let slots = profile.unpack(None);
+    let red = |white: [f32; 2]| {
+      let neutral = xy_to_neutral(&slots, &[1.0; 3], white).unwrap();
+      camera_to_xyz_d50(&slots, &[1.0; 3], &neutral).unwrap().1.unwrap().apply([1.0, 0.0, 0.0], false)
+    };
+    for (white, weight_a) in [([0.5, 0.41], 1.0), ([0.3805, 0.3768], 0.488), ([0.28, 0.29], 0.0)] {
+      let [r, g, b] = red(white);
+      assert!(
+        (r - 1.0).abs() < 1e-5 && (g - weight_a).abs() < 1e-3 && b.abs() < 1e-5,
+        "{:?} at {:?}",
+        [r, g, b],
+        white
+      );
+    }
+  }
+
+  #[test]
+  fn color_matrix_without_valid_forward_matrix() {
+    let profile = |forward_matrix: Option<Vec<f32>>| CameraProfile {
+      calibration_illuminant: [Some(Illuminant::D65), None, None],
+      color_matrix: [Some(COLOR_MATRIX_D65.to_vec()), None, None],
+      forward_matrix: [forward_matrix, None, None],
+      ..Default::default()
+    };
+    let camera_to_xyz = |profile: CameraProfile| camera_to_xyz_d50(&profile.unpack(None), &[1.0; 3], &[0.5, 1.0, 0.6]).map(|(matrix, _)| matrix);
+    let zero_row = profile(Some(vec![0.5, -0.5, 0.0, 0.2, 0.7, 0.1, 0.0, 0.0, 0.8]));
+    assert!(camera_to_xyz(profile(None)).is_some());
+    assert_eq!(camera_to_xyz(zero_row), camera_to_xyz(profile(None)));
   }
 }

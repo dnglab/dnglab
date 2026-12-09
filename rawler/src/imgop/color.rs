@@ -257,7 +257,9 @@ pub enum PixelOp {
   Matrix([[f32; 3]; 3]),
   /// Rendering tables of a camera profile, see [`ProfileRender::apply_pixel`]
   Profile(Box<ProfileRender>),
-  /// ProfileHueSatMap on linear ProPhoto RGB with a white of `white`
+  /// ProfileHueSatMap on linear ProPhoto RGB with a white of `white`. Unlike in
+  /// the DNG SDK, the values are not clipped to white first: that would change
+  /// the hue and saturation the map is looked up at.
   HueSatMap { map: Box<HueSatMap>, white: f32, hdr: bool },
   /// Compress the values above white, see [`HighlightShoulder::apply_rgb`]
   Highlights(HighlightShoulder),
