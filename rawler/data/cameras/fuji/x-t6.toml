@@ -1,0 +1,11 @@
+make = "FUJIFILM"
+model = "X-T6"
+clean_make = "Fujifilm"
+clean_model = "X-T6"
+whitepoint = 16383
+color_pattern = "GGRGGBGGBGGRBRGRGBGGBGGRGGRGGBRBGBRG"
+active_area = [0, 5, 120, 7]
+
+[cameras.color_matrix]
+A = [1.7384, -1.104, -0.0869, -0.3737, 1.2892, 0.0862, 0.0525, -0.0248, 0.8051]
+D65 = [1.2625, -0.5763, -0.1378, -0.386, 1.2713, 0.1224, 0.0141, 0.0401, 0.5559]
