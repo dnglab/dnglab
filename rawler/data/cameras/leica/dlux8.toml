@@ -1,0 +1,10 @@
+make = "LEICA CAMERA AG"
+model = "LEICA D-Lux 8"
+clean_make = "Leica"
+clean_model = "D-Lux 8"
+model_aliases = [
+  ["D-LUX 8 \"100 YEARS OF LEICA\"", "D-Lux 8"],
+]
+
+[[cameras.modes]]
+mode = "dng"
