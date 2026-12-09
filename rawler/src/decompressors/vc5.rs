@@ -51,6 +51,10 @@ const MARKER_BAND_END: i16 = 1;
 /// Smallest width or height of a band at the smallest level, the edge
 /// filters read three samples.
 const MIN_BAND_DIM: usize = 3;
+/// The most pixels an image may have: far above any GoPro sensor (the
+/// HERO9 Black's is 23 MP), it keeps a file's declared size from asking
+/// for gigabytes before its data is read.
+const MAX_PIXELS: usize = 100_000_000;
 
 mod tag {
   pub const CHANNEL_COUNT: i16 = 0x000c;
@@ -118,13 +122,7 @@ impl Vc5Decompressor {
 
   /// Decodes the bitstream `src` into a `width` x `height` image.
   fn decode(&self, src: &[u8], width: usize, height: usize) -> std::result::Result<Vec<Plane>, String> {
-    if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || width > usize::from(u16::MAX) || height > usize::from(u16::MAX) {
-      return Err(format!("VC-5: image size {}x{} is invalid", width, height));
-    }
-    let dims = level_dims(width, height);
-    if dims[NUM_LEVELS].0 < MIN_BAND_DIM || dims[NUM_LEVELS].1 < MIN_BAND_DIM {
-      return Err(format!("VC-5: image size {}x{} is too small", width, height));
-    }
+    let dims = check_size(width, height)?;
     let stream = parse(src, width, height, &dims)?;
 
     // All bands are independent: decode them in parallel.
@@ -231,11 +229,9 @@ pub fn decompress_vc5(rawsource: &RawSource, ifd: &IFD, bits: u32, dummy: bool) 
   let height = tag(TiffCommonTag::ImageLength)?.force_usize(0);
   let twidth = tag(TiffCommonTag::TileWidth)?.force_usize(0);
   let tlength = tag(TiffCommonTag::TileLength)?.force_usize(0);
-  // VC-5 codes sizes in 16 bits: refuse a larger image before it is
-  // allocated.
-  if width > usize::from(u16::MAX) || height > usize::from(u16::MAX) {
-    return Err(decoder_error!("VC-5: an image of {}x{} is too large", width, height));
-  }
+  // The size and the data's length are checked before the image is
+  // allocated, so a small file cannot ask for gigabytes.
+  let dims = check_size(width, height).map_err(RawlerError::decoder_failed)?;
   if (twidth, tlength) != (width, height) {
     return Err(decoder_error!(
       "VC-5: tiles of {}x{} in an image of {}x{} are not supported",
@@ -253,6 +249,9 @@ pub fn decompress_vc5(rawsource: &RawSource, ifd: &IFD, bits: u32, dummy: bool) 
   let [src] = tiles.as_slice() else {
     return Err(decoder_error!("VC-5: {} tiles, expected one", tiles.len()));
   };
+  if src.len() < min_stream_len(&dims) {
+    return Err(decoder_error!("VC-5: {} bytes are too few for an image of {}x{}", src.len(), width, height));
+  }
 
   let white_level = match ifd.get_entry(TiffCommonTag::WhiteLevel) {
     Some(entry) => entry.force_u32(0),
@@ -296,6 +295,31 @@ fn log_table(output_bits: u32) -> Vec<u16> {
       (y >> (16 - output_bits)) as u16
     })
     .collect()
+}
+
+/// The sizes of the bands of each level of a `width` x `height` image, if
+/// VC-5 can code it and it is no larger than [`MAX_PIXELS`].
+fn check_size(width: usize, height: usize) -> std::result::Result<[(usize, usize); NUM_LEVELS + 1], String> {
+  if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || width > usize::from(u16::MAX) || height > usize::from(u16::MAX) {
+    return Err(format!("VC-5: image size {}x{} is invalid", width, height));
+  }
+  if width * height > MAX_PIXELS {
+    return Err(format!("VC-5: an image of {}x{} is too large", width, height));
+  }
+  let dims = level_dims(width, height);
+  if dims[NUM_LEVELS].0 < MIN_BAND_DIM || dims[NUM_LEVELS].1 < MIN_BAND_DIM {
+    return Err(format!("VC-5: image size {}x{} is too small", width, height));
+  }
+  Ok(dims)
+}
+
+/// The fewest bytes a bitstream of bands of `dims` can take: each
+/// channel's low pass band at the lowest precision and its nine high pass
+/// bands coded as densely as the codebook allows, without the tags.
+fn min_stream_len(dims: &[(usize, usize); NUM_LEVELS + 1]) -> usize {
+  let (w, h) = dims[NUM_LEVELS];
+  let highpass: usize = dims[1..].iter().map(|&(w, h)| 3 * highpass_min_len(w, h)).sum();
+  NUM_CHANNELS * (lowpass_len(w, h, PRECISION_MIN) + highpass)
 }
 
 /// (width, height) of the bands of each level; level 0 is the channel.
@@ -591,11 +615,17 @@ fn parse<'a>(src: &'a [u8], width: usize, height: usize, dims: &[(usize, usize);
   Ok(stream)
 }
 
-/// Whether `data` holds a low pass band of `width` x `height` samples of
+/// The bytes of a low pass band of `width` x `height` samples of
 /// `precision` bits, padded to whole 64-bit words.
-fn check_lowpass_len(data: &[u8], width: usize, height: usize, precision: u16) -> std::result::Result<(), String> {
+fn lowpass_len(width: usize, height: usize, precision: u16) -> usize {
   let bits = width.saturating_mul(height).saturating_mul(usize::from(precision));
-  if bits.div_ceil(64).saturating_mul(8) > data.len() {
+  bits.div_ceil(64).saturating_mul(8)
+}
+
+/// Whether `data` holds a low pass band of `width` x `height` samples of
+/// `precision` bits.
+fn check_lowpass_len(data: &[u8], width: usize, height: usize, precision: u16) -> std::result::Result<(), String> {
+  if lowpass_len(width, height, precision) > data.len() {
     return Err("VC-5: the low pass band is too short".to_string());
   }
   Ok(())
@@ -612,14 +642,25 @@ fn decode_lowpass(data: &[u8], width: usize, height: usize, precision: u16) -> s
   Ok(plane)
 }
 
-/// The longest run a code of codebook 17 stands for.
-const MAX_RUN: usize = 320;
+/// The densest code of codebook 17: a run of 320 zeros in 13 bits, about
+/// 197 samples a byte.
+const DENSEST_RUN: usize = 320;
+const DENSEST_RUN_BITS: usize = 13;
+/// Bits of the end marker, the longest code.
+const MARKER_BITS: usize = MAX_CODE_BITS as usize;
+
+/// The fewest bytes a high pass band of `width` x `height` samples can
+/// take: its samples coded as densely as the codebook allows, then the
+/// end marker.
+fn highpass_min_len(width: usize, height: usize) -> usize {
+  let bits = width.saturating_mul(height).saturating_mul(DENSEST_RUN_BITS).div_ceil(DENSEST_RUN);
+  bits.saturating_add(MARKER_BITS).div_ceil(8)
+}
 
 /// Whether `data` can hold a high pass band of `width` x `height`
-/// samples: every code takes at least a bit and stands for at most
-/// MAX_RUN samples.
+/// samples.
 fn check_highpass_len(data: &[u8], width: usize, height: usize) -> std::result::Result<(), String> {
-  if width.saturating_mul(height) > data.len().saturating_mul(8 * MAX_RUN) {
+  if highpass_min_len(width, height) > data.len() {
     return Err("VC-5: a high pass band is too short for its size".to_string());
   }
   Ok(())
@@ -800,6 +841,8 @@ mod tests {
   use super::*;
   use crate::RawImageData;
   use crate::decoders::RawDecodeParams;
+  use crate::formats::tiff::GenericTiffReader;
+  use crate::formats::tiff::reader::TiffReader;
   use crate::rawsource::RawSource;
 
   // A 128x96 synthetic mosaic (a gradient with noise, a clipped block and a
@@ -946,8 +989,103 @@ mod tests {
   }
 
   #[test]
-  fn max_run_is_the_longest_run_of_the_codebook() {
-    assert_eq!(TABLE17.iter().map(|e| usize::from(e.2)).max(), Some(MAX_RUN));
+  fn no_code_is_denser_than_the_densest_run() {
+    // A code's bits, with its sign bit, against the samples it stands for.
+    for &(size, bits, count, value) in TABLE17.iter() {
+      let size = usize::from(size) + usize::from(value != 0 && count != 0);
+      assert!(usize::from(count) * DENSEST_RUN_BITS <= DENSEST_RUN * size, "code {:x}", bits);
+    }
+    assert!(TABLE17.contains(&(DENSEST_RUN_BITS as u8, 0x1ba5, DENSEST_RUN as u16, 0)));
+    assert_eq!(TABLE17.iter().map(|e| e.0).max(), Some(MARKER_BITS as u8));
+  }
+
+  #[test]
+  fn a_band_of_the_densest_runs_fits_the_bound() {
+    // Ten runs of 320 zeros and the end marker: 156 bits, 20 bytes, the
+    // fewest a 320x10 band can take.
+    let mut bits: Vec<bool> = Vec::new();
+    let mut push = |code: u32, len: usize| bits.extend((0..len).rev().map(|i| code >> i & 1 != 0));
+    for _ in 0..10 {
+      push(0x1ba5, DENSEST_RUN_BITS);
+    }
+    push(0x03114ba3, MARKER_BITS);
+    let data: Vec<u8> = bits
+      .chunks(8)
+      .map(|byte| byte.iter().enumerate().fold(0, |b, (i, &bit)| b | u8::from(bit) << (7 - i)))
+      .collect();
+    assert_eq!(data.len(), 20);
+    assert_eq!(highpass_min_len(320, 10), data.len());
+    let plane = decode_highpass(&PrefixCode::new(), &data, 320, 10, 1).unwrap();
+    assert!(plane.data.iter().all(|&v| v == 0));
+    assert!(check_highpass_len(&data[1..], 320, 10).is_err());
+  }
+
+  #[test]
+  fn a_large_image_is_refused_before_it_is_allocated() {
+    // Within VC-5's 16-bit sizes, but over MAX_PIXELS.
+    assert!(check_size(12000, 9000).unwrap_err().contains("too large"));
+    assert!(check_size(65534, 65534).unwrap_err().contains("too large"));
+    assert!(check_size(5568, 4176).is_ok());
+  }
+
+  #[test]
+  fn a_stream_shorter_than_its_size_allows_is_refused() {
+    let dims = check_size(SYNTH_WIDTH, SYNTH_HEIGHT).unwrap();
+    assert!(min_stream_len(&dims) <= SYNTH_VC5.len());
+    // 100 MP needs at least the low pass bands at eight bits: megabytes.
+    let dims = check_size(10000, 10000).unwrap();
+    assert!(min_stream_len(&dims) > 1_000_000, "{}", min_stream_len(&dims));
+  }
+
+  /// Sets `value` in the LONG or SHORT entry `tag` of the synthetic GPR's
+  /// raw IFD, the SubIFD of IFD0.
+  fn set_raw_tag(gpr: &mut [u8], tag: u16, value: u32) {
+    let u16_at = |gpr: &[u8], at: usize| usize::from(u16::from_le_bytes([gpr[at], gpr[at + 1]]));
+    let u32_at = |gpr: &[u8], at: usize| u32::from_le_bytes(gpr[at..at + 4].try_into().unwrap()) as usize;
+    let entry = |gpr: &[u8], ifd: usize, tag: u16| {
+      (0..u16_at(gpr, ifd))
+        .map(|i| ifd + 2 + 12 * i)
+        .find(|&at| u16_at(gpr, at) == usize::from(tag))
+        .unwrap()
+    };
+    let ifd0 = u32_at(gpr, 4);
+    let raw = u32_at(gpr, entry(gpr, ifd0, 330) + 8);
+    let at = entry(gpr, raw, tag);
+    match u16_at(gpr, at + 2) {
+      3 => gpr[at + 8..at + 10].copy_from_slice(&(value as u16).to_le_bytes()),
+      4 => gpr[at + 8..at + 12].copy_from_slice(&value.to_le_bytes()),
+      t => panic!("tag {} is of type {}", tag, t),
+    }
+  }
+
+  fn set_raw_size(gpr: &mut [u8], width: u32, height: u32) {
+    for (tag, value) in [(256, width), (257, height), (322, width), (323, height)] {
+      set_raw_tag(gpr, tag, value);
+    }
+  }
+
+  #[test]
+  fn more_than_one_sample_a_pixel_is_refused() {
+    let mut gpr = SYNTH_GPR.to_vec();
+    set_raw_tag(&mut gpr, 277, 3);
+    // rawler's DNG decoder refuses it too, by its black levels: the
+    // decompressor is asked directly.
+    let tiff = GenericTiffReader::new_with_buffer(&gpr, 0, 0, None).unwrap();
+    let ifd = tiff.find_ifds_with_tag(TiffCommonTag::TileOffsets)[0];
+    let err = decompress_vc5(&RawSource::new_from_slice(&gpr), ifd, 14, false).err().unwrap();
+    assert!(err.to_string().contains("samples per pixel"), "{}", err);
+  }
+
+  #[test]
+  fn a_gpr_declaring_a_huge_tile_is_refused_before_it_is_allocated() {
+    let mut gpr = SYNTH_GPR.to_vec();
+    set_raw_size(&mut gpr, 65534, 65534);
+    let err = crate::decode(&RawSource::new_from_slice(&gpr), &RawDecodeParams::default()).unwrap_err();
+    assert!(err.to_string().contains("VC-5: an image of 65534x65534 is too large"), "{}", err);
+    // Under the cap, but with far less data than such an image takes.
+    set_raw_size(&mut gpr, 8000, 6000);
+    let err = crate::decode(&RawSource::new_from_slice(&gpr), &RawDecodeParams::default()).unwrap_err();
+    assert!(err.to_string().contains("VC-5: 3424 bytes are too few"), "{}", err);
   }
 
   #[test]
@@ -962,9 +1100,9 @@ mod tests {
   #[test]
   fn a_high_pass_band_stops_where_its_data_does() {
     let codes = PrefixCode::new();
-    // Four bytes pass the bound for 100x100, and zeros past them would
+    // 64 bytes pass the bound for 100x100, and zeros past them would
     // decode as runs of one: the reader running out ends the band.
-    let err = decode_highpass(&codes, &[0u8; 4], 100, 100, 1).unwrap_err();
+    let err = decode_highpass(&codes, &[0u8; 64], 100, 100, 1).unwrap_err();
     assert!(err.contains("past its end"), "{}", err);
   }
 
