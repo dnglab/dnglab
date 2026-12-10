@@ -333,10 +333,11 @@ impl<'a> ArwDecoder<'a> {
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
     // Try tags 0x9416, 0x9050 and 0x940C, skipping tags that are too short
-    for (tag, offset) in [
-      (ArwMakernoteTag::Tag_9416, 0x004b),
-      (ArwMakernoteTag::Tag_9050, 263),
-      (ArwMakernoteTag::Tag_940C, 9),
+    let tag_9416_offset = tag_9416_lens_offset(&self.camera.metadata().model);
+    for (tag, offset, mount_offset) in [
+      (ArwMakernoteTag::Tag_9416, tag_9416_offset, Some(tag_9416_offset - 1)),
+      (ArwMakernoteTag::Tag_9050, 263, None),
+      (ArwMakernoteTag::Tag_940C, 9, None),
     ] {
       if let Some(Entry {
         value: Value::Undefined(params),
@@ -344,6 +345,13 @@ impl<'a> ArwDecoder<'a> {
       }) = self.makernote.get_entry(tag)
         && let Some(lens_id) = deciphered_lens_id(params, offset)
       {
+        // The lens ID in 0x9416 is only valid for E-mount lenses (LensMount 2)
+        if let Some(mount_offset) = mount_offset
+          && params.get(mount_offset).map(|v| SONY_TAG_940X_DECIPHER_TABLE[*v as usize]) != Some(2)
+        {
+          debug!("Lens mount in tag 0x9416 is not E-mount");
+          return Ok(None);
+        }
         debug!("Lens Id tag: {}", lens_id);
 
         let resolver = LensResolver::new()
@@ -926,6 +934,19 @@ fn sony_tag9cxx_decipher(data: &[u8]) -> Vec<u8> {
   buf
 }
 
+/// Offset of the lens ID (LensType2) in tag 0x9416. The ILCE-7M5 and
+/// ILCE-7RM6 shift it by +3 and the ILME-FX2 and DSC-RX10M5 by +1
+/// (ExifTool, Sony.pm, Tag9416).
+fn tag_9416_lens_offset(model: &str) -> usize {
+  if model.starts_with("ILCE-7M5") || model.starts_with("ILCE-7RM6") {
+    0x4e
+  } else if model.starts_with("ILME-FX2") || model.starts_with("DSC-RX10M5") {
+    0x4c
+  } else {
+    0x4b
+  }
+}
+
 /// Lens ID at `offset` of the enciphered Sony tag `data`, `None` if the tag
 /// is too short
 fn deciphered_lens_id(data: &[u8], offset: usize) -> Option<u16> {
@@ -1107,5 +1128,15 @@ mod arq_tests {
     assert_eq!(deciphered_lens_id(&data, 3), None);
     assert_eq!(deciphered_lens_id(&data, 4), None);
     assert_eq!(deciphered_lens_id(&[], 0x4b), None);
+  }
+
+  #[test]
+  fn tag_9416_lens_offset_by_model() {
+    assert_eq!(tag_9416_lens_offset("ILCE-7M4"), 0x4b);
+    assert_eq!(tag_9416_lens_offset("ILCE-1"), 0x4b);
+    assert_eq!(tag_9416_lens_offset("ILCE-7M5"), 0x4e);
+    assert_eq!(tag_9416_lens_offset("ILCE-7RM6"), 0x4e);
+    assert_eq!(tag_9416_lens_offset("ILME-FX2"), 0x4c);
+    assert_eq!(tag_9416_lens_offset("DSC-RX10M5"), 0x4c);
   }
 }
