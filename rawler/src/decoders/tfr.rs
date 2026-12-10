@@ -13,7 +13,7 @@ use crate::lens::{LensDescription, LensResolver};
 use crate::pixarray::PixU16;
 use crate::rawsource::RawSource;
 use crate::tags::{DngTag, ExifTag, TiffCommonTag};
-use crate::{RawImage, RawLoader, alloc_image_ok};
+use crate::{RawImage, RawLoader};
 use crate::{RawlerError, Result};
 
 use super::WellKnownIFD;
@@ -200,8 +200,12 @@ impl<'a> TfrDecoder<'a> {
   }
 
   fn decode_compressed(&self, src: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
-    let mut out = alloc_image_ok!(width, height, dummy);
+    if dummy {
+      return Ok(PixU16::new_uninit(width, height));
+    }
     let decompressor = LjpegDecompressor::new_full(src, true, false).map_err(RawlerError::decoder_failed)?;
+    decompressor.check_data_holds(width, height).map_err(RawlerError::decoder_failed)?;
+    let mut out = PixU16::try_new(width, height)?;
     decompressor
       .decode(out.pixels_mut(), 0, width, width, height, dummy)
       .map_err(RawlerError::decoder_failed)?;
