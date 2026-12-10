@@ -15,7 +15,9 @@ version = "0.8.0"
 
 build = "data/join.rs"
 
+# PATCH ADD nikon-he = [] to [features]
 [features]
+nikon-he = []
 default = ["crx"]
 # Canon CR3/CRM (CRX) decompressor
 crx = []
@@ -71,7 +73,9 @@ env_logger = "0.11"
 rawler = {path = ".", features = ["rawdb"]}
 serde_yaml = "=0.8" # TODO - breaks camera tests, update to 0.9 when fixed
 
+# PATCH ADD cc = "1" to [build-dependencies]
 [build-dependencies]
+cc = "1"
 glob = "0.3"
 rustc_version = "0.4"
 toml = "=0.8" # TODO - Updating breaks `join.rs` build script with message - Error parsing "data/cameras/apple/quicktake100.toml": message: "unexpected content, expected nothing",

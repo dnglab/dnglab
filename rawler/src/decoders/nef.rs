@@ -1,3 +1,7 @@
+// PATCH
+#[path = "nefmod.rs"]
+mod nefmod;
+
 use image::DynamicImage;
 use log::debug;
 use log::warn;
@@ -191,7 +195,9 @@ impl<'a> Decoder for NefDecoder<'a> {
     let camera = self.camera.supported()?;
     let raw = self.get_raw_ifd()?;
     let mut width = fetch_tiff_tag!(raw, TiffCommonTag::ImageWidth).force_usize(0);
-    let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
+    // PATCH
+    // let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
+    let mut height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
     let bps = fetch_tiff_tag!(raw, TiffCommonTag::BitsPerSample).force_usize(0);
     let mut cpp = fetch_tiff_tag!(raw, TiffCommonTag::BitsPerSample).count(); // Linear files don't have SamplesPerPixel
     let compression = fetch_tiff_tag!(raw, TiffCommonTag::Compression).force_usize(0);
@@ -215,10 +221,30 @@ impl<'a> Decoder for NefDecoder<'a> {
         .map_err(RawlerError::decoder_failed)?
     };
     debug!("TIFF compression flag: {}, NEF compression mode: {:?}", compression, nef_compression);
+    // BEGIN PATCH
+    let is_nikon_he = matches!(
+      nef_compression,
+      Some(NefCompression::HighEfficency | NefCompression::HighEfficencyStar)
+    );
 
-    if matches!(nef_compression, Some(NefCompression::HighEfficency)) || matches!(nef_compression, Some(NefCompression::HighEfficencyStar)) {
-      return Err(decoder_error!("NEF compression {:?} is not supported", nef_compression));
+    if is_nikon_he {
+      cpp = 1;
     }
+
+    #[cfg(not(feature = "jpegxs"))]
+    if !cfg!(feature = "nikon-he") && is_nikon_he {
+      return Err(decoder_error!(
+        "NEF compression {:?} is not supported",
+        nef_compression
+      ));
+    }
+    // END OF PATCH
+
+    // BEGIN PATCH
+    // if matches!(nef_compression, Some(NefCompression::HighEfficency)) || matches!(nef_compression, Some(NefCompression::HighEfficencyStar)) {
+    //  return Err(decoder_error!("NEF compression {:?} is not supported", nef_compression));
+    // }
+    // END OF PATCH
 
     let offset = fetch_tiff_tag!(raw, TiffCommonTag::StripOffsets).force_usize(0);
     let size = fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts).force_usize(0);
@@ -228,17 +254,22 @@ impl<'a> Decoder for NefDecoder<'a> {
     // Because the strips has no holes between and are perfectly aligned, we can process the whole
     // chunk at once, instead of iterating over every strip.
     // It would be safer to process each strip offset, but it is not need for any known model so far.
-    let src = if rows_per_strip == height {
+    // BEGIN PATCH
+    let src = if is_nikon_he || dummy {
+      PaddedBuf::new_owned(Vec::new(), 0)
+    } else if rows_per_strip == height {
       file.subview_padded(offset as u64, size as u64)?
     } else {
-      let full_size: u64 = match fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts) {
-        Value::Long(data) => data.iter().map(|&count| count as u64).sum(),
+      let full_size: u32 = match fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts) {
+        Value::Long(data) => data.iter().copied().sum(),
         _ => {
-          return Err(RawlerError::decoder_failed("StripByteCounts is not of type LONG"));
+          return Err(decoder_error!("StripByteCounts is not of type LONG"));
         }
       };
-      file.subview_padded(offset as u64, full_size)?
+      file.subview_padded(offset as u64, full_size as u64)?
     };
+
+
 
     let coeffs = normalize_wb(self.get_wb(camera)?);
     debug!("WB coeff: {:?}", coeffs);
@@ -246,8 +277,47 @@ impl<'a> Decoder for NefDecoder<'a> {
     if self.tiff.little_endian() != (self.makernote.endian == Endian::Little) {
       return Err(RawlerError::decoder_failed("NEF: TIFF and makernote endianness mismatch".to_string()));
     }
+    // END OF PATCH
 
-    let image = if camera.model == "NIKON D100" {
+    // BEGIN PATCH
+    let image = if is_nikon_he {
+      #[cfg(feature = "nikon-he")]
+      {
+        if dummy {
+          PixU16::new_uninit(width, height)
+        } else {
+          let (pixels, decoded_width, decoded_height) =
+          nefmod::decode_nikon_he_bridge(file.buf()).map_err(|code| {
+            RawlerError::decoder_failed(format!(
+              "LibRaw Nikon HE/HE* decoding failed with error code {}",
+              code
+            ))
+          })?;
+
+          width = decoded_width as usize;
+          height = decoded_height as usize;
+
+          #[cfg(debug_assertions)]
+          eprintln!(
+            "[Nikon HE] Passing decoded image to Rawler: width={}, height={}, pixel_count={}",
+            width,
+            height,
+            pixels.len()
+          );
+
+          PixU16::new_with(pixels, width, height)
+        }
+      }
+
+      #[cfg(not(feature = "nikon-he"))]
+      {
+        return Err(decoder_error!(
+          "Nikon HE/HE* decoding requires the nikon-he feature"
+        ));
+      }
+      // END OF PATCH
+
+    } else if camera.model == "NIKON D100" {
       width = 3040;
       decompress_12be_wcontrol(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
     } else if camera.find_hint("coolpixsplit") {

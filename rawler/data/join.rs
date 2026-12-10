@@ -13,6 +13,8 @@ use rustc_version::{Version, version};
 fn main() {
   join_cameras();
   join_lenses();
+  // PATCH
+  build_libraw_he();
 }
 
 fn join_cameras() {
@@ -71,3 +73,33 @@ fn join_lenses() {
     println!("cargo:rustc-cfg=needs_chunks_exact");
   }
 }
+
+
+// BEGIN PATCH
+fn build_libraw_he() {
+  println!("cargo:rerun-if-env-changed=LIBRAW_HE_PREFIX");
+  use std::env;
+  use std::path::PathBuf;
+
+  let prefix = match env::var("LIBRAW_HE_PREFIX") {
+    Ok(value) => PathBuf::from(value),
+    Err(_) => {
+      println!("cargo:warning=LIBRAW_HE_PREFIX is not set; skipping Nikon HE bridge");
+      return;
+    }
+  };
+
+  let include = prefix.join("include");
+  let lib = prefix.join("lib");
+
+  cc::Build::new()
+  .cpp(true)
+  .file("src/decoders/nikon_he_bridge.cpp")
+  .include(&include)
+  .flag_if_supported("-std=c++17")
+  .compile("nikon_he_bridge");
+
+  println!("cargo:rustc-link-search=native={}", lib.display());
+  println!("cargo:rustc-link-lib=dylib=raw");
+}
+// END OF PATCH
