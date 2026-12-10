@@ -66,6 +66,8 @@ pub enum ProcessingStep {
   AutoWhiteBalance,
   /// Map camera values to the output color space
   Calibrate,
+  /// Apply the ProfileHueSatMap of the camera profile (part of Calibrate)
+  HueSatMap,
   /// Apply the rendering tables of the camera profile (part of Calibrate)
   ProfileRender,
   /// Apply the default tone curve. Without effect for output-referred data,
@@ -97,7 +99,7 @@ pub enum ProcessingStep {
 
 impl ProcessingStep {
   /// All steps
-  pub const ALL: [Self; 22] = [
+  pub const ALL: [Self; 23] = [
     Self::DarkFrame,
     Self::OpcodeList1,
     Self::Rescale,
@@ -110,6 +112,7 @@ impl ProcessingStep {
     Self::WhiteBalance,
     Self::AutoWhiteBalance,
     Self::Calibrate,
+    Self::HueSatMap,
     Self::ProfileRender,
     Self::ToneCurve,
     Self::CropDefault,
@@ -143,6 +146,7 @@ impl clap::ValueEnum for ProcessingStep {
       Self::WhiteBalance => "whitebalance",
       Self::AutoWhiteBalance => "autowhitebalance",
       Self::Calibrate => "calibrate",
+      Self::HueSatMap => "huesatmap",
       Self::ProfileRender => "profilerender",
       Self::ToneCurve => "tonecurve",
       Self::CropDefault => "cropdefault",
@@ -881,6 +885,34 @@ mod tests {
       ..Default::default()
     };
     assert!(!has_tables(&rawimage, &without_tables)?);
+    Ok(())
+  }
+
+  #[test]
+  fn plan_applies_hue_sat_map() -> crate::Result<()> {
+    use crate::{camera_profile::CameraProfile, imgop::xyz::Illuminant};
+
+    let mut rawimage = rggb_rawimage();
+    rawimage.camera_profiles = vec![CameraProfile {
+      calibration_illuminant: [Some(Illuminant::D65), None, None],
+      color_matrix: [Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]), None, None],
+      hue_sat_map_dims: Some([2, 2, 1]),
+      hue_sat_map_data: [Some([120.0, 1.0, 1.0].repeat(4)), None, None],
+      ..Default::default()
+    }];
+    let hue_sat_map = |step: ProcessingStep| -> crate::Result<Option<PixelOp>> {
+      let options = RenderOptions {
+        steps: StepSet::all().without(step),
+        ..Default::default()
+      };
+      let Some(Op::CameraToRgb { ops, .. }) = plan(&rawimage, &options)?.ops.pop() else {
+        panic!("color map expected");
+      };
+      Ok(ops.into_iter().find(|op| matches!(op, PixelOp::HueSatMap { .. })))
+    };
+    let map = hue_sat_map(ProcessingStep::ProfileRender)?.expect("hue/saturation map");
+    assert_eq!(map.apply([2.0, 0.0, 0.0], 0.5, 0.5), [0.0, 2.0, 0.0]);
+    assert!(hue_sat_map(ProcessingStep::HueSatMap)?.is_none());
     Ok(())
   }
 

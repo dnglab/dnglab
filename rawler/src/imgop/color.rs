@@ -8,12 +8,13 @@ use rayon::prelude::*;
 
 use crate::{
   camera_profile::{CalibrationSlot, D65_PREFERENCE},
-  dng::profile_render::ProfileRender,
+  dng::profile_render::{HueSatMap, ProfileRender},
   imgop::{
     Point, Rect,
+    calibration::camera_to_xyz_d50,
     chromatic_adaption::{adapt_xyz2cam_bradford, bradford_adaption_matrix},
     highlights::HighlightShoulder,
-    matrix::{diagonal, identity, invert, multiply, multiply_vector, normalize, pseudo_inverse, transform_1d},
+    matrix::{multiply, multiply_vector, transform_1d},
     srgb::{srgb_apply_gamma, srgb_invert_gamma},
     xyz::{
       ADOBERGB_TO_XYZ_D65, CIE_1931_TRISTIMULUS_D65, Illuminant, PROPHOTORGB_TO_XYZ_D50, SRGB_TO_XYZ_D65, XYZ_TO_ADOBERGB_D65, XYZ_TO_PROFOTORGB_D50,
@@ -174,69 +175,38 @@ pub fn apply_gain<'a>(image: impl Into<ImageViewMut<'a, f32>>, gain: f32) {
   image.into().as_mut_slice().par_iter_mut().for_each(|v| *v *= gain);
 }
 
-/// Matrix from white balanced camera values to linear RGB of `output`
+/// Matrix from white balanced camera values to linear RGB of `output`, and the
+/// ProfileHueSatMap for linear ProPhoto RGB
 ///
 /// Camera values are white balanced by `wb`, the reciprocal of the camera
-/// neutral. AnalogBalance and CameraCalibration (AB * CC) of the calibration
-/// slot are applied. With a ForwardMatrix, the camera values are mapped to XYZ
-/// D50 as defined by DNG and adapted to D65 by Bradford. Otherwise the
-/// ColorMatrix, adapted to D65, is normalized to map the camera neutral to the
-/// white of `output`. Without a slot, the identity matrix is used.
+/// neutral. The calibrations of `slots`, the slots of the camera profile, are
+/// mapped to XYZ D50 as defined by DNG and adapted to D65 by Bradford. Without
+/// a slot, the identity matrix is used.
 pub fn camera_to_output<const N: usize>(
-  slot: Option<&CalibrationSlot<'_>>,
+  slots: &[CalibrationSlot<'_>],
   analog_balance: Option<&[f32]>,
   wb: &[f32; N],
   output: OutputSpace,
-) -> [[f32; N]; 3] {
-  let analog_balance = analog_balance.and_then(|balance| {
-    let balance = <[f32; N]>::try_from(balance).ok();
-    if balance.is_none() {
-      log::warn!("AnalogBalance doesn't match {} color planes, ignoring it", N);
-    }
-    balance
-  });
-  let calibration = slot.and_then(|slot| slot.camera_calibration).and_then(|matrix| {
-    let matrix = transform_1d::<N, N>(matrix);
-    if matrix.is_none() {
-      log::warn!("CameraCalibration doesn't match {} color planes, ignoring it", N);
-    }
-    matrix
-  });
-  let abcc = match (analog_balance, calibration) {
-    (None, None) => None,
-    (balance, calibration) => Some(multiply(&diagonal(&balance.unwrap_or([1.0; N])), &calibration.unwrap_or(identity()))),
-  };
-
-  if let Some(forward_matrix) = slot.and_then(|slot| slot.forward_matrix) {
-    match (transform_1d::<3, N>(forward_matrix), invert(&abcc.unwrap_or(identity()))) {
-      (Some(forward_matrix), Some(abcc_inv)) => {
-        // CameraToXYZ_D50 = FM * D * Inverse(AB * CC), D white balances the reference neutral
-        let neutral = wb.map(|coeff| 1.0 / coeff);
-        let reference_neutral = multiply_vector(&abcc_inv, &neutral);
-        let camera_to_xyz = multiply(&forward_matrix, &multiply(&diagonal(&reference_neutral.map(|v| 1.0 / v)), &abcc_inv));
-        // The camera values are already white balanced by `wb`
-        let camera_to_xyz = multiply(&camera_to_xyz, &diagonal(&neutral));
-        let xyz_to_rgb = multiply(&output.xyz_to_rgb(), &bradford_adaption_matrix(&Illuminant::D50, &Illuminant::D65));
-        let cam2rgb = multiply(&xyz_to_rgb, &camera_to_xyz);
-        if cam2rgb.as_flattened().iter().all(|v| v.is_finite()) {
-          return cam2rgb;
-        }
-        log::warn!("Invalid ForwardMatrix result for white balance {:?}, using ColorMatrix", wb);
+) -> ([[f32; N]; 3], Option<HueSatMap>) {
+  let analog_balance = analog_balance
+    .and_then(|balance| {
+      let balance = <[f32; N]>::try_from(balance).ok();
+      if balance.is_none() {
+        log::warn!("AnalogBalance doesn't match {} color planes, ignoring it", N);
       }
-      (None, _) => log::warn!("ForwardMatrix doesn't match {} color planes, using ColorMatrix", N),
-      (_, None) => log::warn!("AnalogBalance * CameraCalibration is not invertible, using ColorMatrix"),
+      balance
+    })
+    .unwrap_or([1.0; N]);
+  match camera_to_xyz_d50(slots, &analog_balance, &wb.map(|coeff| 1.0 / coeff)) {
+    Some((camera_to_xyz, hue_sat_map)) => {
+      let xyz_to_rgb = multiply(&output.xyz_to_rgb(), &bradford_adaption_matrix(&Illuminant::D50, &Illuminant::D65));
+      (multiply(&xyz_to_rgb, &camera_to_xyz), hue_sat_map)
+    }
+    None => {
+      log::warn!("No color matrix for {} color planes found, using identity matrix", N);
+      (std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 })), None)
     }
   }
-
-  let xyz2cam = slot.and_then(xyz2cam_d65::<N>).unwrap_or_else(|| {
-    log::warn!("No color matrix for {} color planes found, using identity matrix", N);
-    std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }))
-  });
-  let xyz2cam = match abcc {
-    Some(abcc) => multiply(&abcc, &xyz2cam),
-    None => xyz2cam,
-  };
-  pseudo_inverse(normalize(multiply(&xyz2cam, &output.rgb_to_xyz())))
 }
 
 /// ColorMatrix of `slot` for N color planes, adapted to D65
@@ -287,6 +257,10 @@ pub enum PixelOp {
   Matrix([[f32; 3]; 3]),
   /// Rendering tables of a camera profile, see [`ProfileRender::apply_pixel`]
   Profile(Box<ProfileRender>),
+  /// ProfileHueSatMap on linear ProPhoto RGB with a white of `white`. Unlike in
+  /// the DNG SDK, the values are not clipped to white first: that would change
+  /// the hue and saturation the map is looked up at.
+  HueSatMap { map: Box<HueSatMap>, white: f32, hdr: bool },
   /// Compress the values above white, see [`HighlightShoulder::apply_rgb`]
   Highlights(HighlightShoulder),
   /// Clip each value to 0.0..=1.0
@@ -303,6 +277,7 @@ impl PixelOp {
     match self {
       Self::Matrix(matrix) => matrix.map(|row| row.iter().zip(&rgb).map(|(m, c)| m * c).sum()),
       Self::Profile(render) => render.apply_pixel(rgb, u, v),
+      Self::HueSatMap { map, white, hdr } => map.apply_unbounded(rgb.map(|c| c / white), *hdr).map(|c| c * white),
       Self::Highlights(shoulder) => shoulder.apply_rgb(rgb.map(|c| c.max(0.0))),
       Self::Clip => rgb.map(|c| c.clamp(0.0, 1.0)),
       Self::TransferFunction(function) => rgb.map(|c| function.encode(c)),
@@ -380,7 +355,8 @@ mod tests {
     camera_profile::{CameraCalibration, CameraProfile},
     imgop::{
       Dim2,
-      matrix::{FlatMatrix, transform_2d},
+      matrix::{FlatMatrix, diagonal, transform_2d},
+      xyz::CIE_1931_TRISTIMULUS_D50,
     },
   };
 
@@ -405,7 +381,13 @@ mod tests {
       matrices: [calibration, None, None],
       signature: None,
     };
-    camera_to_output(profile.calibration_slot(0, Some(&calibration)).as_ref(), analog_balance, wb, OutputSpace::Srgb)
+    let slots: Vec<_> = profile.calibration_slot(0, Some(&calibration)).into_iter().collect();
+    camera_to_output(&slots, analog_balance, wb, OutputSpace::Srgb).0
+  }
+
+  /// ForwardMatrix scaled to map the camera white to D50
+  fn normalized<const N: usize>(forward_matrix: [[f32; N]; 3]) -> [[f32; N]; 3] {
+    std::array::from_fn(|row| forward_matrix[row].map(|v| v * CIE_1931_TRISTIMULUS_D50[row] / forward_matrix[row].iter().sum::<f32>()))
   }
 
   fn assert_matrix_eq<const N: usize>(a: &[[f32; N]; 3], b: &[[f32; N]; 3]) {
@@ -427,7 +409,7 @@ mod tests {
     let cam2rgb = camera_to_srgb(&profile, None, None, &[2.0, 1.0, 1.5]);
     let expected = multiply(
       &multiply(&XYZ_TO_SRGB_D65, &bradford_adaption_matrix(&Illuminant::D50, &Illuminant::D65)),
-      &FORWARD_MATRIX,
+      &normalized(FORWARD_MATRIX),
     );
     assert_matrix_eq(&cam2rgb, &expected);
     assert_neutral_is_white(&cam2rgb);
@@ -451,15 +433,13 @@ mod tests {
   fn color_matrix_with_calibration() {
     let wb = [2.0, 1.0, 1.5];
     let profile = d65_profile(transform_2d(&COLOR_MATRIX), None);
-    // Without calibration, the matrix is calculated as before
-    let plain = camera_to_srgb(&profile, None, None, &wb);
-    assert_eq!(plain, pseudo_inverse(normalize(multiply(&COLOR_MATRIX, &SRGB_TO_XYZ_D65))));
+    // XYZtoCamera = AB * CC * CM: a diagonal AB * CC changes the neutral of the reference camera
     let diagonal_calibration = camera_to_srgb(&profile, Some(transform_2d(&diagonal(&[1.1, 1.0, 0.9]))), Some(&[1.2, 1.0, 0.8]), &wb);
-    assert_matrix_eq(&diagonal_calibration, &plain);
-    // XYZtoCamera = AB * CC * CM
+    assert_matrix_eq(
+      &diagonal_calibration,
+      &camera_to_srgb(&profile, None, None, &[2.0 * 1.1 * 1.2, 1.0, 1.5 * 0.9 * 0.8]),
+    );
     let calibrated = camera_to_srgb(&profile, Some(transform_2d(&CALIBRATION)), Some(&[1.2, 1.0, 0.8]), &wb);
-    let xyz2cam = multiply(&diagonal(&[1.2, 1.0, 0.8]), &multiply(&CALIBRATION, &COLOR_MATRIX));
-    assert_matrix_eq(&calibrated, &pseudo_inverse(normalize(multiply(&xyz2cam, &SRGB_TO_XYZ_D65))));
     assert_neutral_is_white(&calibrated);
   }
 
@@ -470,7 +450,7 @@ mod tests {
     let cam2rgb = camera_to_srgb(&profile, None, Some(&[1.0, 1.0, 1.0, 2.0]), &[2.0, 1.0, 1.5, 1.2]);
     let expected = multiply(
       &multiply(&XYZ_TO_SRGB_D65, &bradford_adaption_matrix(&Illuminant::D50, &Illuminant::D65)),
-      &forward_matrix,
+      &normalized(forward_matrix),
     );
     assert_matrix_eq(&cam2rgb, &expected);
   }

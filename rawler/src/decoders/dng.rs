@@ -21,8 +21,7 @@ use crate::imgop::Dim2;
 use crate::imgop::Point;
 use crate::imgop::Rect;
 use crate::imgop::blacklevel::{MAX_MASKED_AREAS, check_masked_areas};
-use crate::imgop::matrix::*;
-use crate::imgop::xyz::*;
+use crate::imgop::calibration::xy_to_neutral;
 use crate::mask::{MaskImage, SemanticMask};
 use crate::pixarray::ImageView;
 use crate::rawimage::ColorimetricReference;
@@ -673,23 +672,13 @@ impl<'a> DngDecoder<'a> {
       }
       Ok(wb)
     } else if let Some(levels) = self.tiff.get_entry(DngTag::AsShotWhiteXY) {
-      // XYZtoCamera = AB * CC * CM of the calibration slot used for development
-      let xyz2cam = image.best_calibration_slot().and_then(|slot| {
-        let mut xyz2cam = transform_1d::<3, 3>(slot.color_matrix)?;
-        if let Some(calibration) = slot.camera_calibration.and_then(|matrix| transform_1d::<3, 3>(matrix)) {
-          xyz2cam = multiply(&calibration, &xyz2cam);
-        }
-        if let Some(balance) = image.analog_balance.as_deref().and_then(|balance| <[f32; 3]>::try_from(balance).ok()) {
-          xyz2cam = multiply(&diagonal(&balance), &xyz2cam);
-        }
-        Some(xyz2cam)
-      });
-      if let Some(colormatrix) = xyz2cam {
-        let wb_coeff = xy_whitepoint_to_wb_coeff(levels.force_f32(0), levels.force_f32(1), &colormatrix);
-        Ok([wb_coeff[0], wb_coeff[1], wb_coeff[2], f32::NAN])
-      } else {
-        Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
-      }
+      let slots = image
+        .as_shot_camera_profile_index()
+        .map(|index| image.calibration_slots(index))
+        .unwrap_or_default();
+      let analog_balance = image.analog_balance.as_deref().and_then(|balance| balance.try_into().ok()).unwrap_or([1.0; 3]);
+      let [r, g, b] = xy_to_neutral(&slots, &analog_balance, [levels.force_f32(0), levels.force_f32(1)]).unwrap_or([f32::NAN; 3]);
+      Ok([1.0 / r, 1.0 / g, 1.0 / b, f32::NAN])
     } else {
       Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
     }

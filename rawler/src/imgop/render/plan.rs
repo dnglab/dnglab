@@ -382,8 +382,7 @@ pub fn plan(rawimage: &RawImage, options: &RenderOptions) -> crate::Result<Plan>
     // All operations on the color image are applied in one pass, the gain
     // with the white balance and the transfer function after the rendering
     let neutral = wb.unwrap_or([1.0; 4]);
-    // Rendering tables of the camera profile, for the same slot as the matrices,
-    // and a negative BaselineExposure
+    // Rendering tables of the camera profile and a negative BaselineExposure
     let tables = steps.contains(Step::ProfileRender);
     let slot = rawimage.best_calibration_slot().filter(|_| tables);
     let gain_table_map = rawimage
@@ -404,7 +403,7 @@ pub fn plan(rawimage: &RawImage, options: &RenderOptions) -> crate::Result<Plan>
         RgbTablesRender::new(rgb_tables, if rotated { &[] } else { &rawimage.semantic_masks })
       });
     let render = ProfileRender::new(
-      slot.map(|slot| (slot.profile, slot.slot)),
+      slot.map(|slot| slot.profile),
       gain_table_map,
       exposure,
       default_tone_curve,
@@ -427,13 +426,14 @@ pub fn plan(rawimage: &RawImage, options: &RenderOptions) -> crate::Result<Plan>
         slot.profile.name.as_deref().unwrap_or_default()
       );
     }
+    let hue_sat_map = steps.contains(Step::HueSatMap);
     let (map, mut pixel_ops) = match channels {
       3 => {
-        let (map, pixel_ops) = camera_map::<3>(rawimage, neutral, wb_before_demosaic, gain, render, options.color_space);
+        let (map, pixel_ops) = camera_map::<3>(rawimage, neutral, wb_before_demosaic, gain, hue_sat_map, render, options.color_space);
         (CameraMap::Three(map), pixel_ops)
       }
       _ => {
-        let (map, pixel_ops) = camera_map::<4>(rawimage, neutral, wb_before_demosaic, gain, render, options.color_space);
+        let (map, pixel_ops) = camera_map::<4>(rawimage, neutral, wb_before_demosaic, gain, hue_sat_map, render, options.color_space);
         (CameraMap::Four(map), pixel_ops)
       }
     };
@@ -541,26 +541,40 @@ fn white_balance(rawimage: &RawImage, planes: usize, auto_wb: bool) -> Option<[f
 /// reader, white balanced camera values are clipped at the camera white, 1.0
 /// scaled by the gain, so clipped highlights stay neutral. The RGB values are
 /// not clipped, they can be above 1.0 or negative for colors outside of the
-/// output space. With rendering tables, the camera values are mapped to linear
-/// ProPhoto RGB for the tables.
+/// output space. With a ProfileHueSatMap or rendering tables, the camera values
+/// are mapped to linear ProPhoto RGB for them.
 fn camera_map<const N: usize>(
   rawimage: &RawImage,
   wb: [f32; 4],
   balanced: bool,
   gain: f32,
+  apply_hue_sat_map: bool,
   render: Option<ProfileRender>,
   output: OutputSpace,
 ) -> (CameraToRgb<N>, Vec<PixelOp>) {
   let neutral: [f32; N] = std::array::from_fn(|i| wb[i]);
-  let cam2rgb = camera_to_output(rawimage.best_calibration_slot().as_ref(), rawimage.analog_balance.as_deref(), &neutral, output);
+  let slots = rawimage
+    .as_shot_camera_profile_index()
+    .map(|index| rawimage.calibration_slots(index))
+    .unwrap_or_default();
+  let (cam2rgb, hue_sat_map) = camera_to_output(&slots, rawimage.analog_balance.as_deref(), &neutral, output);
   log::debug!("wb: {:?}, camera to {:?}: {:?}", neutral, output, cam2rgb);
   let wb = if balanced { [gain; N] } else { neutral.map(|c| c * gain) };
-  let (matrix, pixel_ops) = match render {
-    Some(render) => (
+  let hue_sat_map = hue_sat_map.filter(|_| apply_hue_sat_map).map(|map| PixelOp::HueSatMap {
+    map: Box::new(map),
+    white: gain,
+    hdr: rawimage.as_shot_camera_profile().is_some_and(|profile| profile.is_hdr()),
+  });
+  let (matrix, pixel_ops) = match (render, hue_sat_map) {
+    (None, None) => (cam2rgb, Vec::new()),
+    (render, hue_sat_map) => (
       multiply(&rgb_to_prophoto(output), &cam2rgb),
-      vec![PixelOp::Profile(Box::new(render)), PixelOp::Matrix(prophoto_to_rgb(output))],
+      hue_sat_map
+        .into_iter()
+        .chain(render.map(|render| PixelOp::Profile(Box::new(render))))
+        .chain([PixelOp::Matrix(prophoto_to_rgb(output))])
+        .collect(),
     ),
-    None => (cam2rgb, Vec::new()),
   };
   (CameraToRgb { wb, white: gain, matrix }, pixel_ops)
 }

@@ -112,6 +112,7 @@ minus the dark signal. Steps that don't expect linear reference values, such as
 | `WhiteBalance` | Apply the white balance |
 | `AutoWhiteBalance` | Estimate a missing white balance from the image data, instead of D65 |
 | `Calibrate` | Map camera values to the output color space |
+| `HueSatMap` | Apply the ProfileHueSatMap of the camera profile |
 | `ProfileRender` | Apply the rendering tables of the camera profile |
 | `ToneCurve` | Apply the default tone curve (a profile tone curve replaces it) |
 | `CropDefault` | Crop to the DefaultCrop |
@@ -171,8 +172,9 @@ The planner makes these decisions first:
 - **Exposure gain:** the exposure is BaselineExposure plus the profile's
   BaselineExposureOffset. A positive exposure is a linear gain of `2^exposure`
   in the color map. A negative exposure is a tone curve that keeps white at 1.0.
-- **Calibration slot:** the slot of the as-shot camera profile that best matches
-  D65. It gives the matrices and the hue/saturation map.
+- **Calibration:** the calibrations of the as-shot camera profile, interpolated
+  for the white balance (DNG chapter 6). They give the matrix and the
+  hue/saturation map.
 
 Then it pushes the operations below. Most are conditional, and a plan for a
 DNG-like image without opcodes is short, for example
@@ -336,38 +338,44 @@ these steps for each pixel:
 1. Multiply by the white balance and the exposure gain, and clip at the camera
    white (`gain`). CFA data that was white balanced before the demosaic only gets
    the gain.
-2. Apply the matrix from `camera_to_output`:
-   - It includes AnalogBalance and CameraCalibration.
-   - With a ForwardMatrix, the camera values go to XYZ D50 as DNG defines it, and
-     are adapted to D65 by Bradford.
-   - Otherwise the ColorMatrix, adapted to D65, is normalized so the camera
-     neutral maps to white.
+2. Apply the matrix from `camera_to_output` ([`calibration.rs`](../rawler/src/imgop/calibration.rs)):
+   - The ColorMatrix, ForwardMatrix and CameraCalibration of the first two
+     calibrations are interpolated by the inverse correlated color temperature
+     of the white, which is found from the camera neutral.
+   - With a ForwardMatrix, the camera values go to XYZ D50 as DNG defines it.
+     Otherwise the inverted ColorMatrix is adapted from the white to D50 by
+     Bradford. AnalogBalance and CameraCalibration are included.
+   - XYZ D50 is adapted to D65 by Bradford.
 3. Apply the pixel operations:
 
-   **With a camera profile render** (`ProfileRender`, see
-   [`profile_render/`](../rawler/src/dng/profile_render/)), the matrix maps to
-   linear ProPhoto RGB (D50) and the profile render runs there. Its tables are
-   applied in this order:
+   **With a ProfileHueSatMap or a camera profile render**, the matrix maps to
+   linear ProPhoto RGB (D50). The ProfileHueSatMap, interpolated like the
+   matrices, is applied first, to the values divided by the gain. Unlike in the
+   DNG SDK, they are not clipped to white first, which would change the hue and
+   saturation the map is looked up at. Values above white keep their ratios if
+   the map has no value divisions.
+
+   The profile render (`ProfileRender`, see
+   [`profile_render/`](../rawler/src/dng/profile_render/)) then applies its
+   tables in this order:
 
    1. Limit to the white point (`gain`).
-   2. ProfileHueSatMap of the calibration slot. It is applied before the
-      exposure, to the values divided by the gain.
-   3. The gain table map (ProfileGainTableMap2 or ProfileGainTableMap). Its input
+   2. The gain table map (ProfileGainTableMap2 or ProfileGainTableMap). Its input
       includes the BaselineExposure.
-   4. **Values above white:**
+   3. **Values above white:**
       - SDR profiles clip at 1.0. With `--highlights compress`, the default, a
         hue-preserving shoulder (`HighlightShoulder`,
         [`highlights.rs`](../rawler/src/imgop/highlights.rs)) instead compresses
         the range from 0.75 up to the white point into 0.75 to 1.0.
       - HDR profiles keep their values above 1.0.
-   5. ProfileLookTable.
-   6. Tone curve: the ProfileToneCurve, or the default curve if the profile has
+   4. ProfileLookTable.
+   5. Tone curve: the ProfileToneCurve, or the default curve if the profile has
       none. A negative BaselineExposure is part of the curve. The curve is applied
       hue-preserving: the largest and smallest channel are mapped, and the middle
       one keeps its relative position.
-   7. RGBTables: 3D lookup tables, weighted by the semantic mask at the pixel's
+   6. RGBTables: 3D lookup tables, weighted by the semantic mask at the pixel's
       position (see [`rgb_tables.rs`](../rawler/src/dng/profile_render/rgb_tables.rs)).
-   8. Matrix from ProPhoto RGB to the output space.
+   7. Matrix from ProPhoto RGB to the output space.
 
    **Without rendering tables**, for example with `--skip-steps tonecurve` and a
    profile without tables, the matrix maps directly to the output space. The
@@ -549,6 +557,7 @@ exposure. An explicit `--exposure` still applies.
 - `--steps` and `--skip-steps` give intermediate results. For example,
   `--skip-steps baselineexposure,profilerender,tonecurve,transferfunction
   --color-space prophoto` writes linear ProPhoto RGB before the profile render.
+  With `huesatmap`, it is the matrix alone.
 - `--skip-steps all` writes the raw image in raw values, for example a dark
   frame for `--dark-frame`: `dnglab process-raw --skip-steps all dark.CR2 dark.pgm`.
 - `--highlights clip`, no noise reduction (`--denoise-luma 0 --denoise-chroma 0`)
