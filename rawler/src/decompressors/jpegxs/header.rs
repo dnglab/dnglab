@@ -16,7 +16,6 @@
 //! The `CDT` extension lets a component other than the last skip the wavelet,
 //! which standard JPEG XS cannot express. The `PIH` extension replaces `NLT`.
 
-use crate::RawlerError;
 use crate::Result;
 
 /// Marker codes. Only the ones that appear in Nikon streams are listed.
@@ -110,10 +109,7 @@ impl Curve {
 
   fn parse(vendor: &[u8]) -> Result<Self> {
     if vendor.len() < 13 {
-      return Err(RawlerError::decoder_failed(format!(
-        "JPEG XS: PIH vendor payload is {} bytes, need at least 13",
-        vendor.len()
-      )));
+      return Err(decoder_error!("JPEG XS: PIH vendor payload is {} bytes, need at least 13", vendor.len()));
     }
     let mut bits = vendor.iter().take(13).fold(0u128, |acc, &b| acc << 8 | b as u128) << 24;
     let mut take = |n: u32| {
@@ -138,16 +134,22 @@ impl Curve {
     let _padding = take(4);
     let profile = take(3);
     if (long_headers & 1) == 0 || tweak != 0 || profile != 0b111 {
-      return Err(RawlerError::decoder_failed(format!(
+      return Err(decoder_error!(
         "JPEG XS: unsupported vendor profile (long_headers {}, tweak {}, profile {:03b})",
-        long_headers, tweak, profile
-      )));
+        long_headers,
+        tweak,
+        profile
+      ));
     }
     if (enabled, kind, offset_mode) != (1, 1, 1) || raw_depth != Self::RAW_DEPTH as i64 || coded_depth != Self::CODED_DEPTH as i64 {
-      return Err(RawlerError::decoder_failed(format!(
+      return Err(decoder_error!(
         "JPEG XS: unsupported transfer curve (enabled {}, type {}, offset mode {}, {} bits from {})",
-        enabled, kind, offset_mode, raw_depth, coded_depth
-      )));
+        enabled,
+        kind,
+        offset_mode,
+        raw_depth,
+        coded_depth
+      ));
     }
     Ok(Self { offset, gain, knee })
   }
@@ -157,6 +159,7 @@ impl Curve {
 #[derive(Debug, Clone)]
 pub struct Header {
   /// Total codestream length in bytes, from SOC to EOC.
+  #[allow(dead_code)]
   pub lcod: u32,
   /// Size of the CFA sampling grid. Each component plane is half of this in
   /// both axes, even though the subsampling factors read as 1.
@@ -177,6 +180,7 @@ pub struct Header {
   /// Slice coding mode (`Fslc`); 0 in Nikon HE/HE* streams.
   pub fslc: u8,
   /// Progression order of bands within a precinct. Nikon uses 1.
+  #[allow(dead_code)]
   pub ppoc: u8,
   /// Colour transform. Nikon declares 0, but the components really are
   /// star-tetrix decorrelated and the inverse still has to run.
@@ -190,7 +194,9 @@ pub struct Header {
   pub qpih: u8,
   pub fs: u8,
   pub rm: u8,
+  #[allow(dead_code)]
   pub lh: u8,
+  #[allow(dead_code)]
   pub rl: u8,
   pub components: Vec<Component>,
   /// Band (gain, priority) pairs, in packet-emission order.
@@ -240,13 +246,13 @@ impl<'a> Reader<'a> {
   }
 
   fn need(&self, n: usize) -> Result<()> {
-    if self.pos + n > self.buf.len() {
-      Err(RawlerError::decoder_failed(format!(
+    if self.buf.len() - self.pos < n {
+      Err(decoder_error!(
         "JPEG XS: truncated header, wanted {} bytes at offset {} of {}",
         n,
         self.pos,
         self.buf.len()
-      )))
+      ))
     } else {
       Ok(())
     }
@@ -268,7 +274,7 @@ impl<'a> Reader<'a> {
 
   fn u32(&mut self) -> Result<u32> {
     self.need(4)?;
-    let v = u32::from_be_bytes(self.buf[self.pos..self.pos + 4].try_into().expect("4 bytes"));
+    let v = u32::from_be_bytes([self.buf[self.pos], self.buf[self.pos + 1], self.buf[self.pos + 2], self.buf[self.pos + 3]]);
     self.pos += 4;
     Ok(v)
   }
@@ -291,7 +297,7 @@ impl<'a> Reader<'a> {
 pub fn parse(buf: &[u8]) -> Result<Header> {
   let mut r = Reader::new(buf);
   if r.u16()? != marker::SOC {
-    return Err(RawlerError::decoder_failed("JPEG XS: no SOC marker"));
+    return Err(decoder_error!("JPEG XS: no SOC marker"));
   }
 
   let mut pih: Option<Header> = None;
@@ -304,32 +310,32 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
     let here = r.pos;
     let code = r.u16()?;
     if code == marker::SLH {
-      let mut h = pih.ok_or_else(|| RawlerError::decoder_failed("JPEG XS: no PIH marker"))?;
+      let mut h = pih.ok_or_else(|| decoder_error!("JPEG XS: no PIH marker"))?;
       if components.is_empty() {
-        return Err(RawlerError::decoder_failed("JPEG XS: no CDT marker"));
+        return Err(decoder_error!("JPEG XS: no CDT marker"));
       }
       if weights.is_empty() {
-        return Err(RawlerError::decoder_failed("JPEG XS: no WGT marker"));
+        return Err(decoder_error!("JPEG XS: no WGT marker"));
       }
       h.components = components;
       h.weights = weights;
       h.first_slice = here;
       if h.weights.len() != h.total_bands() {
-        return Err(RawlerError::decoder_failed(format!(
+        return Err(decoder_error!(
           "JPEG XS: WGT has {} entries but the component table implies {} bands",
           h.weights.len(),
           h.total_bands()
-        )));
+        ));
       }
       return Ok(h);
     }
     if code == marker::EOC {
-      return Err(RawlerError::decoder_failed("JPEG XS: EOC before any slice"));
+      return Err(decoder_error!("JPEG XS: EOC before any slice"));
     }
 
     let len = r.u16()? as usize;
     if len < 2 {
-      return Err(RawlerError::decoder_failed(format!("JPEG XS: bad marker length {}", len)));
+      return Err(decoder_error!("JPEG XS: bad marker length {}", len));
     }
     let body = len - 2;
     let body_start = r.pos;
@@ -337,24 +343,24 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
     match code {
       marker::CAP => {
         if capable {
-          return Err(RawlerError::decoder_failed("JPEG XS: duplicate CAP marker"));
+          return Err(decoder_error!("JPEG XS: duplicate CAP marker"));
         }
         let payload = r.bytes(body)?;
         if !payload.starts_with(CAPABILITIES) || payload[CAPABILITIES.len()..].iter().any(|&b| b != 0) {
-          return Err(RawlerError::decoder_failed("JPEG XS: unsupported CAP capabilities"));
+          return Err(decoder_error!("JPEG XS: unsupported CAP capabilities"));
         }
         capable = true;
       }
 
       marker::PIH => {
         if pih.is_some() {
-          return Err(RawlerError::decoder_failed("JPEG XS: duplicate PIH marker"));
+          return Err(decoder_error!("JPEG XS: duplicate PIH marker"));
         }
         if !capable {
-          return Err(RawlerError::decoder_failed("JPEG XS: PIH before CAP"));
+          return Err(decoder_error!("JPEG XS: PIH before CAP"));
         }
         if len < PIH_STANDARD_LEN {
-          return Err(RawlerError::decoder_failed(format!("JPEG XS: PIH length {} below the standard 26", len)));
+          return Err(decoder_error!("JPEG XS: PIH length {} below the standard 26", len));
         }
         let lcod = r.u32()?;
         let _ppih = r.u16()?;
@@ -375,17 +381,14 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
         let curve = Curve::parse(r.bytes(body_start + body - r.pos)?)?;
 
         if slice_height == 0 {
-          return Err(RawlerError::decoder_failed("JPEG XS: slice height is zero"));
+          return Err(decoder_error!("JPEG XS: slice height is zero"));
         }
         if ncomp == 0 {
-          return Err(RawlerError::decoder_failed("JPEG XS: component count is zero"));
+          return Err(decoder_error!("JPEG XS: component count is zero"));
         }
         // The packet layout in `super::pi` assumes this progression order.
         if (flags >> 4) & 0x07 != 1 {
-          return Err(RawlerError::decoder_failed(format!(
-            "JPEG XS: unsupported progression order Ppoc = {}",
-            (flags >> 4) & 0x07
-          )));
+          return Err(decoder_error!("JPEG XS: unsupported progression order Ppoc = {}", (flags >> 4) & 0x07));
         }
         pih = Some(Header {
           lcod,
@@ -418,17 +421,18 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
       marker::CDT => {
         // Three bytes per component in Nikon streams, two in stock JPEG XS,
         // where every component takes the frame-wide decomposition instead.
-        let frame = pih.as_ref().ok_or_else(|| RawlerError::decoder_failed("JPEG XS: CDT before PIH"))?;
+        let frame = pih.as_ref().ok_or_else(|| decoder_error!("JPEG XS: CDT before PIH"))?;
         if !components.is_empty() {
-          return Err(RawlerError::decoder_failed("JPEG XS: duplicate CDT marker"));
+          return Err(decoder_error!("JPEG XS: duplicate CDT marker"));
         }
         // The PIH branch above rejected a zero component count.
         let stride = body / ncomp;
         if stride * ncomp != body || !(2..=3).contains(&stride) {
-          return Err(RawlerError::decoder_failed(format!(
+          return Err(decoder_error!(
             "JPEG XS: CDT body {} does not hold 2 or 3 bytes for each of {} components",
-            body, ncomp
-          )));
+            body,
+            ncomp
+          ));
         }
         for _ in 0..ncomp {
           let bit_depth = r.u8()?;
@@ -451,10 +455,10 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
 
       marker::WGT => {
         if !body.is_multiple_of(2) {
-          return Err(RawlerError::decoder_failed(format!("JPEG XS: WGT body {} is odd", body)));
+          return Err(decoder_error!("JPEG XS: WGT body {} is odd", body));
         }
         if !weights.is_empty() {
-          return Err(RawlerError::decoder_failed("JPEG XS: duplicate WGT marker"));
+          return Err(decoder_error!("JPEG XS: duplicate WGT marker"));
         }
         for _ in 0..body / 2 {
           let gain = r.u8()?;
@@ -468,12 +472,12 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
     }
 
     if r.pos != body_start + body {
-      return Err(RawlerError::decoder_failed(format!(
+      return Err(decoder_error!(
         "JPEG XS: marker {:04x} consumed {} bytes, expected {}",
         code,
         r.pos - body_start,
         body
-      )));
+      ));
     }
   }
 }

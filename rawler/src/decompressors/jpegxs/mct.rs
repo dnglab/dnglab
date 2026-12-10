@@ -2,8 +2,27 @@
 // Copyright 2026
 //
 // `inverse_star_tetrix` and its helpers are adapted from ticoraw's
-// `crates/ticoraw/src/mct.rs`, Copyright (c) Luka Jovanovic, used under its
-// MIT license.
+// `crates/ticoraw/src/mct.rs`:
+//
+//   Copyright (c) Luka Jovanovic
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a copy
+//   of this software and associated documentation files (the "Software"), to deal
+//   in the Software without restriction, including without limitation the rights
+//   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//   copies of the Software, and to permit persons to whom the Software is
+//   furnished to do so, subject to the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included in all
+//   copies or substantial portions of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+//   SOFTWARE.
 
 //! Output stage of the Nikon "High Efficiency" NEF decoder: inverse colour
 //! transform, transfer curve, and CFA mosaic assembly.
@@ -25,8 +44,8 @@
 
 use super::header::Curve;
 use super::header::Header;
-use crate::RawlerError;
 use crate::Result;
+use rayon::prelude::*;
 
 /// Component plane with edge-clamped indexing (symmetric mosaic reflection
 /// maps out-of-bounds neighbours to the nearest same-component sample).
@@ -46,13 +65,13 @@ impl Plane<'_> {
   }
 }
 
-/// Adds `f(y, x)` to every sample of `target` using wrapping arithmetic.
-fn lift(target: &mut [i32], w: usize, f: impl Fn(isize, isize) -> i32) {
-  for (y, row) in target.chunks_exact_mut(w).enumerate() {
+/// Adds `f(y, x)` to every sample of `target` in parallel using wrapping arithmetic.
+fn lift(target: &mut [i32], w: usize, f: impl Fn(isize, isize) -> i32 + Sync) {
+  target.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
     for (x, v) in row.iter_mut().enumerate() {
       *v = v.wrapping_add(f(y as isize, x as isize));
     }
-  }
+  });
 }
 
 #[inline]
@@ -108,64 +127,55 @@ fn decompand(v: i32, curve: &Curve) -> u16 {
   ((q + (curve.offset << 16) + 32768 + 131072) >> 18).clamp(0, 16383) as u16
 }
 
-/// Runs the inverse star-tetrix transform and transfer curve on the planes
-/// returned by [`super::dwt::Idwt::finish`] (in codestream order), returning
-/// the four Bayer quad planes `(R, G1, G2, B)`.
-pub fn transform(planes: Vec<Vec<i32>>, header: &Header) -> Result<Vec<Vec<u16>>> {
+/// Builds a 64K lookup table mapping re-centred 16-bit coded samples to 14-bit raw values.
+fn curve_table(curve: &Curve) -> Vec<u16> {
+  (i32::from(i16::MIN)..=i32::from(i16::MAX)).map(|v| decompand(v, curve)).collect()
+}
+
+/// Runs inverse star-tetrix, applies the transfer curve, and writes the
+/// `2w` x `2h` RGGB mosaic.
+pub fn assemble(planes: Vec<Vec<i32>>, header: &Header, mosaic: &mut [u16]) -> Result<()> {
   let (w, h) = (header.plane_width(), header.plane_height());
   let mut planes: [Vec<i32>; 4] = planes
     .try_into()
-    .map_err(|p: Vec<Vec<i32>>| RawlerError::decoder_failed(format!("JPEG XS: the star-tetrix inverse needs 4 planes, got {}", p.len())))?;
+    .map_err(|p: Vec<Vec<i32>>| decoder_error!("JPEG XS: the star-tetrix inverse needs 4 planes, got {}", p.len()))?;
 
   // Coded width is Bw - 2 (two guard bits) and must match the 16->14 bit curve.
   let depths: Vec<u8> = header.components.iter().map(|c| c.bit_depth).collect();
   if depths != [Curve::RAW_DEPTH; 4] || header.bw != Curve::CODED_DEPTH + 2 {
-    return Err(RawlerError::decoder_failed(format!(
+    return Err(decoder_error!(
       "JPEG XS: output stage requires 4x14-bit components with Bw = 18, got {:?} with Bw = {}",
-      depths, header.bw
-    )));
+      depths,
+      header.bw
+    ));
   }
-  if w == 0 || h == 0 || planes.iter().any(|p| p.len() != w * h) {
-    return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: planes do not match the {}x{} component grid",
-      w, h
-    )));
+  if w == 0 || h == 0 || planes.iter().any(|p| p.len() != w * h) || mosaic.len() != 4 * w * h {
+    return Err(decoder_error!("JPEG XS: planes do not match the {}x{} component grid", w, h));
   }
 
   inverse_star_tetrix(&mut planes, w, h);
 
   let [g1, r, g2, b] = planes;
-  let curve = &header.curve;
-  Ok(
-    [r, g1, g2, b]
-      .into_iter()
-      .map(|plane| plane.into_iter().map(|v| decompand(v, curve)).collect())
-      .collect(),
-  )
+  interleave(&[r, g1, g2, b], w, &curve_table(&header.curve), mosaic);
+  Ok(())
 }
 
-/// Interleave the four Bayer quad planes, each `w` x `h`, into the `2w` x
-/// `2h` RGGB mosaic: plane 0 fills quad position (0,0), plane 1 (0,1),
-/// plane 2 (1,0) and plane 3 (1,1), positions in `(row, column)` terms.
-pub fn interleave(planes: &[Vec<u16>], w: usize, h: usize) -> Result<Vec<u16>> {
-  if planes.len() != 4 || planes.iter().any(|p| p.len() != w * h) {
-    return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: mosaic assembly wants 4 planes of {} samples, got {:?}",
-      w * h,
-      planes.iter().map(|p| p.len()).collect::<Vec<_>>()
-    )));
-  }
-  let mut mosaic = vec![0u16; 4 * w * h];
-  for y in 0..h {
-    let (top, bottom) = (2 * y * 2 * w, (2 * y + 1) * 2 * w);
+/// Interleaves the four Bayer quad planes `(R, G1, G2, B)` into `mosaic`,
+/// mapping each sample through the 64K `table` (clamped to `i16::MIN..=i16::MAX`).
+fn interleave(planes: &[Vec<i32>; 4], w: usize, table: &[u16], mosaic: &mut [u16]) {
+  debug_assert_eq!(table.len(), 1 << 16);
+  let lookup = |v: i32| table[(v.clamp(i16::MIN.into(), i16::MAX.into()) - i32::from(i16::MIN)) as usize];
+  mosaic.par_chunks_exact_mut(4 * w).enumerate().for_each(|(y, rows)| {
+    let (top, bottom) = rows.split_at_mut(2 * w);
+    let row = y * w..(y + 1) * w;
+    let [p0, p1, p2, p3] = planes.each_ref().map(|plane| &plane[row.clone()]);
     for x in 0..w {
-      mosaic[top + 2 * x] = planes[0][y * w + x];
-      mosaic[top + 2 * x + 1] = planes[1][y * w + x];
-      mosaic[bottom + 2 * x] = planes[2][y * w + x];
-      mosaic[bottom + 2 * x + 1] = planes[3][y * w + x];
+      top[2 * x] = lookup(p0[x]);
+      top[2 * x + 1] = lookup(p1[x]);
+      bottom[2 * x] = lookup(p2[x]);
+      bottom[2 * x + 1] = lookup(p3[x]);
     }
-  }
-  Ok(mosaic)
+  });
 }
 
 #[cfg(test)]
@@ -230,6 +240,31 @@ mod tests {
   }
 
   #[test]
+  fn curve_table_matches_decompand_and_saturates() {
+    let table = curve_table(&CURVE);
+    assert_eq!(table.len(), 1 << 16);
+    let planes: [Vec<i32>; 4] = [vec![-200_000, -32768], vec![-32767, 0], vec![1, 32767], vec![32768, 200_000]];
+    let mut mosaic = vec![0; 8];
+    interleave(&planes, 2, &table, &mut mosaic);
+    let d = |v| decompand(v, &CURVE);
+    #[rustfmt::skip]
+    assert_eq!(mosaic, [
+      d(-200_000), d(-32767), d(-32768), d(0),
+      d(1),        d(32768),  d(32767),  d(200_000),
+    ]);
+  }
+
+  /// The samples of one Bayer site, `(row, column)` within the quad.
+  fn site(mosaic: &[u16], w: usize, (row, column): (usize, usize)) -> Vec<u16> {
+    mosaic
+      .chunks_exact(2 * w)
+      .skip(row)
+      .step_by(2)
+      .flat_map(|line| line.iter().skip(column).step_by(2).copied())
+      .collect()
+  }
+
+  #[test]
   fn a_flat_grey_frame_stays_flat() {
     // With zero chroma and delta, the delta step reconstructs G2 = Y and all
     // other lifting terms are zero.
@@ -237,11 +272,10 @@ mod tests {
     let header = nikon_header(w as u16, h as u16);
     let grey = 123 << header.fq;
     let planes = vec![vec![grey; w * h], vec![0; w * h], vec![0; w * h], vec![0; w * h]];
-    let out = transform(planes, &header).expect("transform runs");
+    let mut mosaic = vec![0; 4 * w * h];
+    assemble(planes, &header, &mut mosaic).expect("assembles");
     let expected = decompand(grey, &CURVE);
-    for (ci, plane) in out.iter().enumerate() {
-      assert!(plane.iter().all(|&v| v == expected), "plane {} is not flat", ci);
-    }
+    assert!(mosaic.iter().all(|&v| v == expected), "the mosaic is not flat");
   }
 
   /// Forward star-tetrix on `(G1, R, G2, B)` planes (exact inverse of
@@ -318,20 +352,20 @@ mod tests {
 
   #[test]
   fn each_component_lands_on_its_own_site() {
-    // A chroma impulse should map to its own Bayer plane in `(R, G1, G2, B)`.
+    // A chroma impulse lands on its own Bayer site: Cr on red, Cb on blue.
     let (w, h) = (6, 6);
     let header = nikon_header(w as u16, h as u16);
     let at = 2 * w + 2;
     let flat = decompand(0, &CURVE);
-    for (coded, bayer) in [(1usize, 0usize), (3, 3)] {
+    for (coded, own, other) in [(1usize, (0, 0), (1, 1)), (3, (1, 1), (0, 0))] {
       let mut planes = vec![vec![0; w * h]; 4];
       planes[coded][at] = 16000;
-      let out = transform(planes, &header).expect("transform runs");
-      assert!(out[bayer][at] > flat + 2000, "coded plane {} did not reach plane {}", coded, bayer);
-      let other = 3 - bayer;
+      let mut mosaic = vec![0; 4 * w * h];
+      assemble(planes, &header, &mut mosaic).expect("assembles");
+      assert!(site(&mosaic, w, own)[at] > flat + 2000, "coded plane {} did not reach site {:?}", coded, own);
       assert!(
-        out[other].iter().all(|&v| v.abs_diff(flat) < 400),
-        "coded plane {} leaked into plane {}",
+        site(&mosaic, w, other).iter().all(|&v| v.abs_diff(flat) < 400),
+        "coded plane {} leaked into site {:?}",
         coded,
         other
       );
@@ -340,8 +374,11 @@ mod tests {
 
   #[test]
   fn interleaves_the_quad_planes_rggb() {
-    let planes: Vec<Vec<u16>> = (0..4).map(|c| (0..6).map(|i| 100 * c + i).collect()).collect();
-    let mosaic = interleave(&planes, 3, 2).expect("interleaves");
+    // A table that maps a sample to itself, re-centred.
+    let table: Vec<u16> = (0..=u16::MAX).collect();
+    let planes: [Vec<i32>; 4] = std::array::from_fn(|c| (0..6).map(|i| 100 * c as i32 + i - 32768).collect());
+    let mut mosaic = vec![0; 24];
+    interleave(&planes, 3, &table, &mut mosaic);
     #[rustfmt::skip]
     assert_eq!(mosaic, [
       0,   100, 1,   101, 2,   102,
@@ -349,22 +386,21 @@ mod tests {
       3,   103, 4,   104, 5,   105,
       203, 303, 204, 304, 205, 305,
     ]);
-    // Plane count and sizes are validated.
-    assert!(interleave(&planes[..3], 3, 2).is_err());
-    assert!(interleave(&planes, 2, 2).is_err());
   }
 
   #[test]
   fn rejects_wrong_component_counts_and_sizes() {
     let header = nikon_header(4, 4);
-    assert!(transform(vec![vec![0; 16]; 3], &header).is_err(), "3 planes must fail");
-    assert!(transform(vec![vec![0; 15]; 4], &header).is_err(), "short planes must fail");
+    let mut mosaic = vec![0; 64];
+    assert!(assemble(vec![vec![0; 16]; 3], &header, &mut mosaic).is_err(), "3 planes must fail");
+    assert!(assemble(vec![vec![0; 15]; 4], &header, &mut mosaic).is_err(), "short planes must fail");
+    assert!(assemble(vec![vec![0; 16]; 4], &header, &mut mosaic[..60]).is_err(), "a short mosaic must fail");
     let mut header12 = nikon_header(4, 4);
     header12.components[2].bit_depth = 12;
-    assert!(transform(vec![vec![0; 16]; 4], &header12).is_err(), "mixed depths must fail");
+    assert!(assemble(vec![vec![0; 16]; 4], &header12, &mut mosaic).is_err(), "mixed depths must fail");
     let mut header20 = nikon_header(4, 4);
     header20.bw = 20;
-    assert!(transform(vec![vec![0; 16]; 4], &header20).is_err(), "unsupported Bw must fail");
+    assert!(assemble(vec![vec![0; 16]; 4], &header20, &mut mosaic).is_err(), "unsupported Bw must fail");
   }
 
   #[test]
@@ -373,15 +409,7 @@ mod tests {
       return;
     };
     let stream = reference::read(&dir, "he_star.jxs");
-    let (mosaic, width, height) = super::super::decode(&stream, 6064, 4040).expect("stream decodes");
-    assert_eq!((width, height), (6064, 4040));
-    assert_eq!(mosaic.len(), width * height);
-    // The mosaic is the interleave of the plane decode: spot-check the four
-    // corners of the first quad against decode_planes.
-    let (_, planes) = super::super::decode_planes(&stream).expect("stream decodes");
-    assert_eq!(mosaic[0], planes[0][0]);
-    assert_eq!(mosaic[1], planes[1][0]);
-    assert_eq!(mosaic[width], planes[2][0]);
-    assert_eq!(mosaic[width + 1], planes[3][0]);
+    let image = super::super::decode(&stream, 6064, 4040, false).expect("stream decodes");
+    assert_eq!((image.width, image.height), (6064, 4040));
   }
 }

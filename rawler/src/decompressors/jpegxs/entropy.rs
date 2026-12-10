@@ -22,13 +22,13 @@
 //! the sign in bit 15. [`super::dwt`] dequantises them on the way into the
 //! transform.
 
-use super::bitreader::BitReader;
 use super::header::Header;
 use super::pi::Band;
 use super::pi::Packet;
 use super::pi::Topology;
-use crate::RawlerError;
 use crate::Result;
+use crate::pumps::BitPump;
+use crate::pumps::BitPumpMSB;
 
 /// Largest representable bit-plane count: magnitudes live in 15 bits.
 pub const TRUNCATION_MAX: u8 = 15;
@@ -39,6 +39,19 @@ pub const SIGN_BIT: u16 = 1 << 15;
 const MODE_SIGNIFICANCE: u8 = 0b10;
 /// Per-band 2-bit coding mode, bit 0: the GCLIs are vertically predicted.
 const MODE_VERTICAL: u8 = 0b01;
+
+/// Fixed part of the precinct header: a 24-bit payload length, `Qp` and `Rp`.
+const PRECINCT_HEADER_FIXED: usize = 5;
+
+/// Splits `n` bytes from the front of `buf` so each sub-packet's `BitPumpMSB`
+/// is bounded to its own slice.
+fn take<'a>(buf: &mut &'a [u8], n: usize, what: &str) -> Result<&'a [u8]> {
+  let (head, rest) = buf
+    .split_at_checked(n)
+    .ok_or_else(|| decoder_error!("JPEG XS: {} of {} bytes runs past its precinct, which has {} left", what, n, buf.len()))?;
+  *buf = rest;
+  Ok(head)
+}
 
 /// The fixed-size header at the start of every precinct.
 #[derive(Debug, Clone)]
@@ -56,22 +69,19 @@ pub struct PrecinctHeader {
 
 impl PrecinctHeader {
   pub fn parse(buf: &[u8], offset: usize, band_count: usize) -> Result<Self> {
-    let mut r = BitReader::at(buf, offset);
-    let fixed = r.bytes(5)?;
-    let payload_len = (fixed[0] as usize) << 16 | (fixed[1] as usize) << 8 | fixed[2] as usize;
-    let qp = fixed[3];
-    let rp = fixed[4];
-    let mut modes = Vec::with_capacity(band_count);
-    for _ in 0..band_count {
-      modes.push(r.bit()? << 1 | r.bit()?);
-    }
-    r.align();
+    let header_len = PRECINCT_HEADER_FIXED + (2 * band_count).div_ceil(8);
+    let bytes = offset
+      .checked_add(header_len)
+      .and_then(|end| buf.get(offset..end))
+      .ok_or_else(|| decoder_error!("JPEG XS: precinct header at {} runs past the {} byte codestream", offset, buf.len()))?;
+    let (fixed, modes) = bytes.split_at(PRECINCT_HEADER_FIXED);
+    let mut pump = BitPumpMSB::new(modes);
     Ok(Self {
-      payload_len,
-      qp,
-      rp,
-      modes,
-      header_len: r.byte_pos() - offset,
+      payload_len: (fixed[0] as usize) << 16 | (fixed[1] as usize) << 8 | fixed[2] as usize,
+      qp: fixed[3],
+      rp: fixed[4],
+      modes: (0..band_count).map(|_| Ok(pump.get_bits(2)? as u8)).collect::<Result<_>>()?,
+      header_len,
     })
   }
 
@@ -101,19 +111,27 @@ pub struct Precinct {
 }
 
 impl Precinct {
-  /// Empty band storage, with the truncation positions this precinct's
-  /// header calls for.
-  fn empty(topology: &Topology, qp: u8, rp: u8) -> Self {
+  /// Allocates reusable band storage for one precinct.
+  pub fn new(topology: &Topology) -> Self {
     let bands = topology
       .bands
       .iter()
       .map(|band| BandData {
-        gtli: band.gtli(qp, rp, TRUNCATION_MAX),
+        gtli: 0,
         gcli: vec![0; band.lines_per_precinct * band.gcli_width],
         coeff: vec![0; band.lines_per_precinct * band.width],
       })
       .collect();
     Self { bands }
+  }
+
+  /// Resets band storage and updates GTLI values from a precinct header.
+  fn reset(&mut self, topology: &Topology, qp: u8, rp: u8) {
+    for (data, band) in self.bands.iter_mut().zip(&topology.bands) {
+      data.gtli = band.gtli(qp, rp, TRUNCATION_MAX);
+      data.gcli.fill(0);
+      data.coeff.fill(0);
+    }
   }
 }
 
@@ -130,8 +148,10 @@ struct PacketHeader {
 }
 
 impl PacketHeader {
-  fn parse(r: &mut BitReader<'_>) -> Result<Self> {
-    let m = r.bytes(7)?;
+  const LEN: usize = 7;
+
+  fn parse(buf: &mut &[u8]) -> Result<Self> {
+    let m = take(buf, Self::LEN, "packet header")?;
     Ok(Self {
       raw_mode: m[0] >> 7 != 0,
       data_len: ((m[0] as usize & 0x7f) << 13) | (m[1] as usize) << 5 | (m[2] as usize >> 3) & 0x1f,
@@ -141,34 +161,31 @@ impl PacketHeader {
   }
 }
 
-/// Decode one precinct starting at `offset`. `top` is the precinct above,
-/// which vertical prediction references; pass `None` at the first precinct of
-/// a slice. Returns the decoded precinct and the offset of the next one.
-pub fn decode_precinct(buf: &[u8], offset: usize, header: &Header, topology: &Topology, top: Option<&Precinct>) -> Result<(Precinct, usize)> {
+/// Decode the precinct starting at `offset` into `precinct`. `top` is the
+/// precinct above, which vertical prediction references; pass `None` at the
+/// first precinct of a slice. Returns the offset of the next precinct.
+pub fn decode_precinct(buf: &[u8], offset: usize, header: &Header, topology: &Topology, top: Option<&Precinct>, precinct: &mut Precinct) -> Result<usize> {
   if header.group_size != 4 {
-    return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: only Ng = 4 is supported, got {}",
-      header.group_size
-    )));
+    return Err(decoder_error!("JPEG XS: only Ng = 4 is supported, got {}", header.group_size));
   }
   let ph = PrecinctHeader::parse(buf, offset, topology.bands.len())?;
-  let end = offset + ph.stride();
-  if end > buf.len() {
-    return Err(RawlerError::decoder_failed(format!(
+  let end = offset
+    .checked_add(ph.stride())
+    .ok_or_else(|| decoder_error!("JPEG XS: precinct offset overflow at {}", offset))?;
+  // Bound packet reads to this precinct's payload slice.
+  let mut payload = buf.get(offset + ph.header_len..end).ok_or_else(|| {
+    decoder_error!(
       "JPEG XS: precinct at {} declares {} bytes but only {} remain",
       offset,
       ph.stride(),
       buf.len() - offset
-    )));
-  }
-  let mut precinct = Precinct::empty(topology, ph.qp, ph.rp);
-  // Clamp the reader to this precinct so a corrupt packet cannot read into
-  // the next one.
-  let mut r = BitReader::at(&buf[..end], offset + ph.header_len);
+    )
+  })?;
+  precinct.reset(topology, ph.qp, ph.rp);
   for packet in &topology.packets {
-    decode_packet(&mut r, header, topology, &ph, &mut precinct, packet, top)?;
+    decode_packet(&mut payload, header, topology, &ph, precinct, packet, top)?;
   }
-  Ok((precinct, end))
+  Ok(end)
 }
 
 /// The line a band contributes to this packet: a decomposed band's single
@@ -178,8 +195,10 @@ fn band_line(band: &Band, packet: &Packet) -> usize {
   if band.lines_per_precinct > 1 { packet.line } else { 0 }
 }
 
+/// Decode one packet off the front of `buf`: its header, then the
+/// significance, GCLI, data and sign sub-packets.
 fn decode_packet(
-  r: &mut BitReader<'_>,
+  buf: &mut &[u8],
   header: &Header,
   topology: &Topology,
   ph: &PrecinctHeader,
@@ -187,125 +206,90 @@ fn decode_packet(
   packet: &Packet,
   top: Option<&Precinct>,
 ) -> Result<()> {
-  let pkt = PacketHeader::parse(r)?;
+  let pkt = PacketHeader::parse(buf)?;
   let ss = header.sig_group_size as usize;
 
   if pkt.raw_mode {
     // Raw mode: 4-bit GCLIs, no significance coding.
-    let start = r.byte_pos();
+    let mut pump = BitPumpMSB::new(take(buf, pkt.gcli_len, "GCLI sub-packet")?);
     for id in packet.bands.clone() {
       let band = &topology.bands[id];
       let line = band_line(band, packet);
       let out = &mut precinct.bands[id].gcli[line * band.gcli_width..(line + 1) * band.gcli_width];
       for g in out.iter_mut() {
-        *g = r.nibble()?;
+        *g = pump.get_bits(4)? as u8;
       }
     }
-    r.align();
-    finish_subpacket(r, start, pkt.gcli_len, "GCLI")?;
   } else {
     // Significance sub-packet: one bit per significance group, for each band
     // coded that way, in band order and byte-aligned as a whole. A set bit
-    // marks the group as insignificant.
-    let mut significance: Vec<Option<Vec<u8>>> = Vec::with_capacity(packet.bands.len());
-    for id in packet.bands.clone() {
-      if ph.modes[id] & MODE_SIGNIFICANCE != 0 {
-        let band = &topology.bands[id];
-        let bits = (0..band.significance_width).map(|_| r.bit()).collect::<Result<Vec<u8>>>()?;
-        significance.push(Some(bits));
-      } else {
-        significance.push(None);
-      }
-    }
-    r.align();
+    // marks the group as insignificant. Its length follows from the geometry.
+    let significance_bits: usize = packet
+      .bands
+      .clone()
+      .filter(|&id| ph.modes[id] & MODE_SIGNIFICANCE != 0)
+      .map(|id| topology.bands[id].significance_width)
+      .sum();
+    let mut significance = BitPumpMSB::new(take(buf, significance_bits.div_ceil(8), "significance sub-packet")?);
 
     // GCLI sub-packet: one continuous VLC bitstream across the packet's
     // bands, byte-aligned only at the end.
-    let start = r.byte_pos();
-    for (k, id) in packet.bands.clone().enumerate() {
+    let mut pump = BitPumpMSB::new(take(buf, pkt.gcli_len, "GCLI sub-packet")?);
+    for id in packet.bands.clone() {
       let band = &topology.bands[id];
       let line = band_line(band, packet);
-      let gtli = precinct.bands[id].gtli;
+      let data = &mut precinct.bands[id];
+      let gtli = data.gtli;
+      let (above, rest) = data.gcli.split_at_mut(line * band.gcli_width);
       // Vertical prediction references the previous line of this precinct
       // when line > 0, and the last line of the precinct above when line == 0.
       // At the first precinct of a slice there is no precinct above, and the
       // band falls back to prediction from zero.
-      let reference: Option<(Vec<u8>, u8)> = if ph.modes[id] & MODE_VERTICAL == 0 {
+      let reference: Option<(&[u8], u8)> = if ph.modes[id] & MODE_VERTICAL == 0 {
         None
       } else if line > 0 {
-        let row = &precinct.bands[id].gcli[(line - 1) * band.gcli_width..line * band.gcli_width];
-        Some((row.to_vec(), gtli))
+        Some((&above[(line - 1) * band.gcli_width..], gtli))
       } else if let Some(top) = top {
         let last = band.lines_per_precinct - 1;
-        let row = &top.bands[id].gcli[last * band.gcli_width..(last + 1) * band.gcli_width];
-        Some((row.to_vec(), top.bands[id].gtli))
+        Some((&top.bands[id].gcli[last * band.gcli_width..(last + 1) * band.gcli_width], top.bands[id].gtli))
       } else {
         None
       };
-      let out = &mut precinct.bands[id].gcli[line * band.gcli_width..(line + 1) * band.gcli_width];
-      decode_gcli_line(
-        r,
-        gtli,
-        header.rm,
-        ss,
-        significance[k].as_deref(),
-        reference.as_ref().map(|(row, gtli_top)| (row.as_slice(), *gtli_top)),
-        out,
-      )?;
+      let significance = (ph.modes[id] & MODE_SIGNIFICANCE != 0).then_some(&mut significance);
+      decode_gcli_line(&mut pump, significance, gtli, header.rm, ss, reference, &mut rest[..band.gcli_width])?;
     }
-    r.align();
-    finish_subpacket(r, start, pkt.gcli_len, "GCLI")?;
   }
 
   // Data sub-packet: nibble-interleaved magnitude bit planes.
-  let start = r.byte_pos();
-  let mut leftover_signs: Vec<u8> = Vec::with_capacity(packet.bands.len());
+  let mut pump = BitPumpMSB::new(take(buf, pkt.data_len, "data sub-packet")?);
+  let mut padding_signs: Vec<u32> = Vec::with_capacity(packet.bands.len());
   for id in packet.bands.clone() {
     let band = &topology.bands[id];
     let line = band_line(band, packet);
     let data = &mut precinct.bands[id];
     let gclis = &data.gcli[line * band.gcli_width..(line + 1) * band.gcli_width];
     let coeff = &mut data.coeff[line * band.width..(line + 1) * band.width];
-    leftover_signs.push(decode_data_line(r, gclis, data.gtli, header.fs, coeff)?);
+    padding_signs.push(decode_data_line(&mut pump, gclis, data.gtli, header.fs, coeff)?);
   }
-  r.align();
-  finish_subpacket(r, start, pkt.data_len, "data")?;
 
   // Sign sub-packet: one bit per non-zero coefficient, present when Fs = 1.
   if header.fs != 0 {
-    let start = r.byte_pos();
-    for (k, id) in packet.bands.clone().enumerate() {
+    let mut pump = BitPumpMSB::new(take(buf, pkt.sign_len, "sign sub-packet")?);
+    for (id, padding) in packet.bands.clone().zip(padding_signs) {
       let band = &topology.bands[id];
       let line = band_line(band, packet);
       let coeff = &mut precinct.bands[id].coeff[line * band.width..(line + 1) * band.width];
       for v in coeff.iter_mut() {
         if *v != 0 {
-          *v |= (r.bit()? as u16) << 15;
+          *v |= (pump.get_bits(1)? as u16) << 15;
         }
       }
       // The encoder also emitted signs for the non-zero coefficients it
-      // decoded past the end of a partial trailing group.
-      if !band.width.is_multiple_of(4) {
-        r.skip_bits(leftover_signs[k] as usize)?;
-      }
+      // coded past the end of a partial trailing group.
+      pump.get_bits(padding)?;
     }
-    r.align();
-    finish_subpacket(r, start, pkt.sign_len, "sign")?;
   }
   Ok(())
-}
-
-/// Check a decoded sub-packet against its declared byte length; skip padding
-/// when the encoder wrote more than the decode consumed.
-fn finish_subpacket(r: &mut BitReader<'_>, start: usize, declared: usize, what: &str) -> Result<()> {
-  let used = r.byte_pos() - start;
-  if used > declared {
-    return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: {} sub-packet consumed {} bytes but declared {}",
-      what, used, declared
-    )));
-  }
-  r.skip_bytes(declared - used)
 }
 
 /// The vertical-prediction GCLI update, where `x` is the unary code and
@@ -326,38 +310,75 @@ fn vertical_gcli(x: u32, m_top: u8, gtli: u8) -> u8 {
   (m_top + delta) as u8
 }
 
-/// `significance` holds one flag per group of `ss` GCLIs when the band is
-/// significance-coded, and a set flag means the group is skipped.
-/// `reference` is the line above and its GTLI when the band is vertically
-/// predicted and a reference exists, or `None` to predict from zero.
+/// Reads a unary code (count of 1-bits before the terminating 0-bit).
+/// Rejects runs of 32 ones as corrupt (max valid code is 31).
+#[inline(always)]
+fn unary(pump: &mut BitPumpMSB<'_>) -> Result<u32> {
+  const MAX: u32 = u32::BITS - 1;
+  let Ok(bits) = pump.peek_bits(u32::BITS) else {
+    return unary_tail(pump);
+  };
+  let ones = bits.leading_ones();
+  if ones > MAX {
+    return Err(unary_overflow());
+  }
+  pump.consume_bits(ones + 1);
+  Ok(ones)
+}
+
+/// Fallback for [`unary`] when fewer than 32 bits remain in the sub-packet.
+#[cold]
+fn unary_tail(pump: &mut BitPumpMSB<'_>) -> Result<u32> {
+  let mut ones = 0;
+  while pump.get_bits(1)? == 1 {
+    ones += 1;
+    if ones >= u32::BITS {
+      return Err(unary_overflow());
+    }
+  }
+  Ok(ones)
+}
+
+#[cold]
+fn unary_overflow() -> crate::RawlerError {
+  decoder_error!("JPEG XS: unary code exceeds 31, corrupt stream")
+}
+
+/// Decode one band line of GCLIs. `significance` is the significance
+/// sub-packet when the band is significance-coded: one flag per group of
+/// `ss` GCLIs, a set flag meaning the group is skipped. `reference` is the
+/// line above and its GTLI when the band is vertically predicted and a
+/// reference exists, or `None` to predict from zero.
 fn decode_gcli_line(
-  r: &mut BitReader<'_>,
+  pump: &mut BitPumpMSB<'_>,
+  mut significance: Option<&mut BitPumpMSB<'_>>,
   gtli: u8,
   run_mode: u8,
   ss: usize,
-  significance: Option<&[u8]>,
   reference: Option<(&[u8], u8)>,
   out: &mut [u8],
 ) -> Result<()> {
-  let significant = |group: usize| significance.is_none_or(|s| s[group] == 0);
-  match reference {
-    Some((top, gtli_top)) => {
-      let t = gtli_top.max(gtli);
-      for i in 0..out.len() {
-        let m_top = top[i].max(t);
-        out[i] = if significant(i / ss) {
-          vertical_gcli(r.unary()?, m_top, gtli)
-        } else if run_mode != 0 {
-          gtli
-        } else {
-          m_top
-        };
-      }
-    }
-    None => {
-      for i in 0..out.len() {
-        out[i] = if significant(i / ss) { gtli + r.unary()? as u8 } else { gtli };
-      }
+  let threshold = reference.map_or(gtli, |(_, gtli_top)| gtli_top.max(gtli));
+  for (group, gclis) in out.chunks_mut(ss).enumerate() {
+    let significant = match significance.as_mut() {
+      Some(flags) => flags.get_bits(1)? == 0,
+      None => true,
+    };
+    for (k, gcli) in gclis.iter_mut().enumerate() {
+      *gcli = match reference {
+        Some((top, _)) => {
+          let m_top = top[group * ss + k].max(threshold);
+          if significant {
+            vertical_gcli(unary(pump)?, m_top, gtli)
+          } else if run_mode != 0 {
+            gtli
+          } else {
+            m_top
+          }
+        }
+        None if significant => gtli + unary(pump)? as u8,
+        None => gtli,
+      };
     }
   }
   Ok(())
@@ -371,46 +392,34 @@ fn decode_gcli_line(
 /// Returns how many non-zero coefficients were decoded past the end of a
 /// partial trailing group, because the sign sub-packet carries bits for
 /// those too.
-fn decode_data_line(r: &mut BitReader<'_>, gclis: &[u8], gtli: u8, fs: u8, out: &mut [u16]) -> Result<u8> {
+fn decode_data_line(pump: &mut BitPumpMSB<'_>, gclis: &[u8], gtli: u8, fs: u8, out: &mut [u16]) -> Result<u32> {
   debug_assert_eq!(gclis.len(), out.len().div_ceil(4));
-  let mut leftover_signs = 0u8;
-  for (group, &gcli) in gclis.iter().enumerate() {
+  let mut padding_signs = 0;
+  for (group, &gcli) in out.chunks_mut(4).zip(gclis) {
+    if gcli <= gtli {
+      group.fill(0);
+      continue;
+    }
+    // Magnitudes are 15 bits wide; reject any GCLI above TRUNCATION_MAX.
+    if gcli > TRUNCATION_MAX {
+      return Err(decoder_error!("JPEG XS: GCLI {} exceeds maximum {}", gcli, TRUNCATION_MAX));
+    }
+    let signs = if fs == 0 { pump.get_bits(4)? } else { 0 };
+    let mut magnitudes = [0u32; 4];
+    for _ in 0..gcli - gtli {
+      let plane = pump.get_bits(4)?;
+      for (j, m) in magnitudes.iter_mut().enumerate() {
+        *m = (*m << 1) | ((plane >> (3 - j)) & 1);
+      }
+    }
     let mut vals = [0u16; 4];
-    if gcli > gtli {
-      let mut signs = [0u16; 4];
-      if fs == 0 {
-        let s = r.nibble()? as u16;
-        for (j, sign) in signs.iter_mut().enumerate() {
-          *sign = ((s >> (3 - j)) & 1) << 15;
-        }
-      }
-      // Magnitudes are 15 bits wide; reject any GCLI above TRUNCATION_MAX.
-      if gcli > TRUNCATION_MAX {
-        return Err(RawlerError::decoder_failed(format!(
-          "JPEG XS: GCLI {} exceeds maximum {}",
-          gcli, TRUNCATION_MAX
-        )));
-      }
-      let planes = gcli - gtli;
-      let mut acc = [0u32; 4];
-      for _ in 0..planes {
-        let v = r.nibble()? as u32;
-        for (j, a) in acc.iter_mut().enumerate() {
-          *a = (*a << 1) | ((v >> (3 - j)) & 1);
-        }
-      }
-      for j in 0..4 {
-        vals[j] = ((acc[j] << gtli) as u16) | signs[j];
-      }
+    for (j, v) in vals.iter_mut().enumerate() {
+      *v = ((magnitudes[j] << gtli) as u16) | (((signs >> (3 - j)) & 1) as u16) << 15;
     }
-    let start = group * 4;
-    let n = (out.len() - start).min(4);
-    out[start..start + n].copy_from_slice(&vals[..n]);
-    if n < 4 {
-      leftover_signs = vals[n..].iter().filter(|&&v| v != 0).count() as u8;
-    }
+    group.copy_from_slice(&vals[..group.len()]);
+    padding_signs += vals[group.len()..].iter().filter(|&&v| v != 0).count() as u32;
   }
-  Ok(leftover_signs)
+  Ok(padding_signs)
 }
 
 #[cfg(test)]
@@ -430,17 +439,42 @@ mod tests {
   use super::*;
 
   #[test]
+  fn decodes_unary_codes() {
+    // Fast path (>= 32 bits available): 110 10 0 1110 -> 2, 1, 0, 3.
+    let mut pump = BitPumpMSB::new(&[0b1101_0011, 0b1000_0000, 0, 0, 0, 0]);
+    assert_eq!(unary(&mut pump).unwrap(), 2);
+    assert_eq!(unary(&mut pump).unwrap(), 1);
+    assert_eq!(unary(&mut pump).unwrap(), 0);
+    assert_eq!(unary(&mut pump).unwrap(), 3);
+
+    // Tail path (< 32 bits available).
+    let mut pump = BitPumpMSB::new(&[0b1101_0011, 0b1000_0000]);
+    assert_eq!(unary(&mut pump).unwrap(), 2);
+    assert_eq!(unary(&mut pump).unwrap(), 1);
+    assert_eq!(unary(&mut pump).unwrap(), 0);
+    assert_eq!(unary(&mut pump).unwrap(), 3);
+
+    // 32 consecutive 1-bits is corrupt.
+    let mut pump = BitPumpMSB::new(&[0xff; 5]);
+    assert!(unary(&mut pump).is_err());
+
+    // Truncated unary code (all 1s to EOF) fails.
+    let mut pump = BitPumpMSB::new(&[0xff; 2]);
+    assert!(unary(&mut pump).is_err());
+  }
+
+  #[test]
   fn rejects_gcli_above_truncation_max() {
     // GCLI > TRUNCATION_MAX (e.g. 32) must be rejected so the dequantiser
     // never sees an invalid shift width.
     let bits = [0xffu8; 64];
-    let mut r = BitReader::at(&bits, 0);
+    let mut r = BitPumpMSB::new(&bits);
     let mut out = [0u16; 4];
     let err = decode_data_line(&mut r, &[32], 1, 1, &mut out).expect_err("rejected").to_string();
     assert!(err.contains("GCLI 32 exceeds maximum 15"), "{}", err);
 
     // TRUNCATION_MAX (15) is the largest valid GCLI.
-    let mut r = BitReader::at(&bits, 0);
+    let mut r = BitPumpMSB::new(&bits);
     assert!(decode_data_line(&mut r, &[15], 0, 1, &mut out).is_ok());
     assert_eq!(out, [0x7fff; 4]);
   }
@@ -600,11 +634,12 @@ mod tests {
   fn decodes_a_real_packet() {
     let (header, topology) = nikon();
     let ph = PrecinctHeader::parse(&PACKET0, 0, topology.bands.len()).unwrap();
-    let mut precinct = Precinct::empty(&topology, ph.qp, ph.rp);
-    let mut r = BitReader::at(&PACKET0, ph.header_len);
-    decode_packet(&mut r, &header, &topology, &ph, &mut precinct, &topology.packets[0], None).expect("packet decodes");
+    let mut precinct = Precinct::new(&topology);
+    precinct.reset(&topology, ph.qp, ph.rp);
+    let mut rest = &PACKET0[ph.header_len..];
+    decode_packet(&mut rest, &header, &topology, &ph, &mut precinct, &topology.packets[0], None).expect("packet decodes");
     // The packet closes byte-exactly.
-    assert_eq!(r.byte_pos(), PACKET0.len());
+    assert!(rest.is_empty());
 
     assert_eq!(precinct.bands[0].gcli, BAND0_GCLI);
     let coeff: Vec<i16> = precinct.bands[0].coeff.iter().map(|&v| to_signed(v)).collect();
@@ -625,7 +660,8 @@ mod tests {
     let dump = String::from_utf8(reference::read(&dir, "precinct0.txt")).expect("precinct0.txt is UTF-8");
     let header = parse(&stream).unwrap();
     let topology = pi::build(&header).unwrap();
-    let (precinct, _) = decode_precinct(&stream, header.first_slice + 6, &header, &topology, None).expect("precinct 0 decodes");
+    let mut precinct = Precinct::new(&topology);
+    decode_precinct(&stream, header.first_slice + 6, &header, &topology, None, &mut precinct).expect("precinct 0 decodes");
 
     let mut lines = dump.lines().peekable();
     let mut bands_checked = 0;
@@ -674,11 +710,10 @@ mod tests {
       assert_eq!(stream[offset..offset + 2], [0xff, 0x20], "SLH of slice {}", slice);
       offset += 6;
       // Vertical prediction chains through the slice and resets at its start.
-      let mut top: Option<Precinct> = None;
-      for _ in 0..remaining.min(header.slice_height as usize) {
-        let (precinct, next) = decode_precinct(&stream, offset, &header, &topology, top.as_ref()).expect("precinct decodes");
-        offset = next;
-        top = Some(precinct);
+      let (mut precinct, mut top) = (Precinct::new(&topology), Precinct::new(&topology));
+      for k in 0..remaining.min(header.slice_height as usize) {
+        offset = decode_precinct(&stream, offset, &header, &topology, (k > 0).then_some(&top), &mut precinct).expect("precinct decodes");
+        std::mem::swap(&mut precinct, &mut top);
         remaining -= 1;
       }
     }

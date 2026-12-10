@@ -18,7 +18,6 @@
 
 use core::ops::Range;
 
-use crate::RawlerError;
 use crate::Result;
 
 use super::header::Header;
@@ -132,16 +131,13 @@ fn split_index(coeffs: &[usize]) -> usize {
 /// wrong.
 pub fn build(header: &Header) -> Result<Topology> {
   if header.components.is_empty() {
-    return Err(RawlerError::decoder_failed("JPEG XS: no components"));
+    return Err(decoder_error!("JPEG XS: no components"));
   }
   if header.group_size == 0 || header.sig_group_size == 0 {
-    return Err(RawlerError::decoder_failed("JPEG XS: zero group size"));
+    return Err(decoder_error!("JPEG XS: zero group size"));
   }
   if header.nly != 1 {
-    return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: only NLy = 1 layouts are supported, got {}",
-      header.nly
-    )));
+    return Err(decoder_error!("JPEG XS: only NLy = 1 layouts are supported, got {}", header.nly));
   }
 
   let plane_width = header.plane_width();
@@ -158,10 +154,12 @@ pub fn build(header: &Header) -> Result<Topology> {
       (vec![plane_width], precinct_lines)
     } else {
       if comp.nly != 1 {
-        return Err(RawlerError::decoder_failed(format!(
+        return Err(decoder_error!(
           "JPEG XS: component {} has unsupported decomposition NLx={} NLy={}",
-          ci, comp.nlx, comp.nly
-        )));
+          ci,
+          comp.nlx,
+          comp.nly
+        ));
       }
       // Bands 0..=NLx are the horizontal decomposition of the vertical
       // low-pass; the vertical high-pass is split horizontally once, giving
@@ -223,7 +221,7 @@ pub fn build(header: &Header) -> Result<Topology> {
         let (gain, priority) = *header
           .weights
           .get(assigned)
-          .ok_or_else(|| RawlerError::decoder_failed(format!("JPEG XS: WGT has {} entries but the packet layout needs more", header.weights.len())))?;
+          .ok_or_else(|| decoder_error!("JPEG XS: WGT has {} entries but the packet layout needs more", header.weights.len()))?;
         bands[id].gain = gain;
         bands[id].priority = priority;
         assigned += 1;
@@ -231,12 +229,12 @@ pub fn build(header: &Header) -> Result<Topology> {
     }
   }
   if assigned != header.weights.len() || assigned != bands.len() {
-    return Err(RawlerError::decoder_failed(format!(
+    return Err(decoder_error!(
       "JPEG XS: packet layout covers {} of {} bands but WGT has {} entries",
       assigned,
       bands.len(),
       header.weights.len()
-    )));
+    ));
   }
 
   Ok(Topology {

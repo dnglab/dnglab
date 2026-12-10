@@ -10,11 +10,11 @@
 //! precinct; the last two bands are the horizontal split of the vertical
 //! high-pass.
 //!
-//! So a precinct reconstructs two plane lines, except that the vertical
-//! lifting needs the *next* precinct's low-pass to finish the second of them.
-//! Output therefore lags input by one precinct: precinct 0 completes line 0
-//! only, precinct `p` completes lines `2p-1` and `2p`, and the last precinct
-//! also closes line `2N-1` with the boundary filter.
+//! The transform is split into two passes so slices can decode in parallel:
+//! [`Idwt::horizontal`] writes each precinct's horizontally inverted vertical
+//! low-pass (even row) and vertical high-pass (odd row) into its own two plane
+//! lines; [`Idwt::vertical`] then runs the vertical lifting in place across
+//! each plane.
 //!
 //! A component that skips the wavelet (Nikon's Δ plane) is copied straight
 //! through: its single full-width band is plane content, two lines per
@@ -36,8 +36,8 @@ use super::entropy::Precinct;
 use super::entropy::SIGN_BIT;
 use super::header::Header;
 use super::pi::Topology;
-use crate::RawlerError;
 use crate::Result;
+use rayon::prelude::*;
 
 /// Even output sample of the inverse 5/3 lifting step: `low - ((high_before + high_after + 2) >> 2)`.
 #[inline]
@@ -123,72 +123,65 @@ fn extract_line(data: &BandData, width: usize, line: usize, q: Quant, out: &mut 
   }
 }
 
-/// Per-component reconstruction state.
+/// Per-component layout of the bands.
 struct Component {
   /// Global id of this component's first band; its bands are contiguous.
   first_band: usize,
   /// Band widths in local band order (band 0 most decomposed).
   widths: Vec<usize>,
   suppressed: bool,
-  /// Vertical high-pass line of the previous precinct, reconstructed
-  /// horizontally. Meaningless before the first precinct and for suppressed
-  /// components.
-  hf_prev: Vec<i32>,
 }
 
-/// Streaming inverse wavelet transform. Feed the frame's precincts in order
-/// with [`push_precinct`](Self::push_precinct), then take the planes with
-/// [`finish`](Self::finish).
-pub struct Idwt {
-  plane_width: usize,
-  precinct_count: usize,
-  precinct_height: usize,
-  quant: Quant,
-  /// Index of the next precinct expected.
-  next: usize,
-  comps: Vec<Component>,
-  /// One `Bw`-domain plane per component, `plane_width * plane_height`.
-  planes: Vec<Vec<i32>>,
-  /// Ping-pong pair for the horizontal cascade; `lo` ends up holding the
-  /// vertical low-pass line.
+/// Line buffers for [`Idwt::horizontal`], one set per thread.
+pub struct Scratch {
+  /// Ping-pong pair for the horizontal cascade.
   lo: Vec<i32>,
   swap: Vec<i32>,
   /// High-pass band line of the current cascade stage.
   hi: Vec<i32>,
-  /// Vertical high-pass line of the current precinct; swapped into the
-  /// component's `hf_prev` once used.
-  hf: Vec<i32>,
+}
+
+/// Two-pass inverse 5/3 wavelet transform for a frame.
+pub struct Idwt {
+  plane_width: usize,
+  plane_height: usize,
+  quant: Quant,
+  comps: Vec<Component>,
 }
 
 impl Idwt {
-  /// Check the geometry and allocate the plane and scratch buffers.
+  /// Plane lines per precinct (one vertical decomposition level).
+  pub const PRECINCT_HEIGHT: usize = 2;
+
+  /// Validates the geometry for the two-pass transform.
   ///
-  /// Only layouts that [`super::pi::build`] produces are accepted, and the
-  /// plane height has to divide exactly by the precinct height. Nikon streams
-  /// always do; a ragged last precinct would need the odd-height boundary
-  /// filter.
+  /// Only layouts produced by [`super::pi::build`] are accepted, and plane
+  /// height must be a multiple of [`Self::PRECINCT_HEIGHT`].
   pub fn new(header: &Header, topology: &Topology) -> Result<Self> {
     let w = header.plane_width();
     let h = header.plane_height();
-    let precinct_height = header.precinct_height();
-    let precinct_count = header.precinct_count();
     if header.qpih > 1 {
-      return Err(RawlerError::decoder_failed(format!(
-        "JPEG XS: unknown inverse quantiser Qpih = {}",
-        header.qpih
-      )));
+      return Err(decoder_error!("JPEG XS: unknown inverse quantiser Qpih = {}", header.qpih));
     }
     if header.group_size == 0 {
-      return Err(RawlerError::decoder_failed("JPEG XS: zero code group size"));
+      return Err(decoder_error!("JPEG XS: zero code group size"));
     }
     if w < 2 || h < 2 {
-      return Err(RawlerError::decoder_failed(format!("JPEG XS: plane {}x{} is too small for the wavelet", w, h)));
+      return Err(decoder_error!("JPEG XS: plane {}x{} is too small for the wavelet", w, h));
     }
-    if h != precinct_count * precinct_height {
-      return Err(RawlerError::decoder_failed(format!(
-        "JPEG XS: plane height {} is not a multiple of the precinct height {}",
-        h, precinct_height
-      )));
+    if header.precinct_height() != Self::PRECINCT_HEIGHT {
+      return Err(decoder_error!(
+        "JPEG XS: unsupported precinct height {}, expected {}",
+        header.precinct_height(),
+        Self::PRECINCT_HEIGHT
+      ));
+    }
+    if h != header.precinct_count() * Self::PRECINCT_HEIGHT {
+      return Err(decoder_error!(
+        "JPEG XS: plane height {} is not a multiple of precinct height {}",
+        h,
+        Self::PRECINCT_HEIGHT
+      ));
     }
 
     let mut comps = Vec::with_capacity(header.components.len());
@@ -197,10 +190,12 @@ impl Idwt {
       let widths: Vec<usize> = topology.bands[range.clone()].iter().map(|b| b.width).collect();
       if comp.suppressed() {
         if widths != [w] {
-          return Err(RawlerError::decoder_failed(format!(
+          return Err(decoder_error!(
             "JPEG XS: suppressed component {} has band width {:?}, expected the plane width {}",
-            ci, widths, w
-          )));
+            ci,
+            widths,
+            w
+          ));
         }
       } else {
         // Each stage of the cascade needs its low-pass half to be the
@@ -220,131 +215,134 @@ impl Idwt {
           ok && lo_len == w && widths[nlx + 1] == w - w / 2 && widths[nlx + 2] == w / 2
         };
         if !ok {
-          return Err(RawlerError::decoder_failed(format!(
+          return Err(decoder_error!(
             "JPEG XS: component {} band widths {:?} do not form a {}-level split of {}",
-            ci, widths, comp.nlx, w
-          )));
+            ci,
+            widths,
+            comp.nlx,
+            w
+          ));
         }
       }
       comps.push(Component {
         first_band: range.start,
         widths,
         suppressed: comp.suppressed(),
-        hf_prev: vec![0; if comp.suppressed() { 0 } else { w }],
       });
     }
 
     Ok(Self {
       plane_width: w,
-      precinct_count,
-      precinct_height,
+      plane_height: h,
       quant: Quant {
         ng: header.group_size as usize,
         uniform: header.qpih == 1,
         fq: header.fq,
       },
-      next: 0,
-      planes: vec![vec![0; w * h]; comps.len()],
       comps,
-      lo: vec![0; w],
-      swap: vec![0; w],
-      hi: vec![0; w],
-      hf: vec![0; w],
     })
   }
 
-  /// Transform one precinct, completing the plane lines its data closes.
-  /// Precincts must arrive in frame order, exactly as
-  /// [`super::entropy::decode_precinct`] returned them.
-  pub fn push_precinct(&mut self, precinct: &Precinct) -> Result<()> {
-    let p = self.next;
-    if p >= self.precinct_count {
-      return Err(RawlerError::decoder_failed(format!(
-        "JPEG XS: precinct {} pushed into a frame of {}",
-        p, self.precinct_count
-      )));
-    }
-    self.next += 1;
+  /// One zeroed plane per component, `plane_width * plane_height`.
+  pub fn planes(&self) -> Vec<Vec<i32>> {
+    vec![vec![0; self.plane_width * self.plane_height]; self.comps.len()]
+  }
 
+  pub fn scratch(&self) -> Scratch {
+    let w = self.plane_width;
+    Scratch {
+      lo: vec![0; w],
+      swap: vec![0; w],
+      hi: vec![0; w],
+    }
+  }
+
+  /// Horizontal pass of one precinct. `rows` holds, per component, the two
+  /// plane lines this precinct covers. A decomposed component gets its
+  /// vertical low-pass line on the first and its vertical high-pass line on
+  /// the second, for [`Self::vertical`] to finish; a suppressed component's
+  /// lines are final.
+  pub fn horizontal<'a>(&self, precinct: &Precinct, rows: impl IntoIterator<Item = &'a mut [i32]>, scratch: &mut Scratch) {
     let w = self.plane_width;
     let q = self.quant;
-    for ci in 0..self.comps.len() {
-      if self.comps[ci].suppressed {
+    for (comp, rows) in self.comps.iter().zip(rows) {
+      let (first, second) = rows.split_at_mut(w);
+      let bands = &precinct.bands[comp.first_band..];
+      if comp.suppressed {
         // No wavelet: the band is plane content, one row per precinct line.
-        let band = &precinct.bands[self.comps[ci].first_band];
-        let base = p * self.precinct_height;
-        for line in 0..self.precinct_height {
-          extract_line(band, w, line, q, &mut self.planes[ci][(base + line) * w..(base + line + 1) * w]);
-        }
+        extract_line(&bands[0], w, 0, q, first);
+        extract_line(&bands[0], w, 1, q, second);
         continue;
       }
 
-      // Horizontal pass: cascade bands 0..=NLx up to the vertical low-pass
-      // line, then rebuild the vertical high-pass line from the last two
-      // bands.
-      let first = self.comps[ci].first_band;
-      let widths = &self.comps[ci].widths;
+      // Cascade bands 0..=NLx up to the vertical low-pass line.
+      let widths = &comp.widths;
       let nlx = widths.len() - 3;
       let mut lo_len = widths[0];
-      extract_line(&precinct.bands[first], lo_len, 0, q, &mut self.lo[..lo_len]);
+      if nlx == 0 {
+        extract_line(&bands[0], lo_len, 0, q, first);
+      } else {
+        extract_line(&bands[0], lo_len, 0, q, &mut scratch.lo[..lo_len]);
+      }
       for b in 1..=nlx {
-        let wb = self.comps[ci].widths[b];
-        extract_line(&precinct.bands[first + b], wb, 0, q, &mut self.hi[..wb]);
-        idwt_horizontal(&self.lo[..lo_len], &self.hi[..wb], &mut self.swap[..lo_len + wb]);
-        std::mem::swap(&mut self.lo, &mut self.swap);
+        let wb = widths[b];
+        extract_line(&bands[b], wb, 0, q, &mut scratch.hi[..wb]);
+        if b == nlx {
+          idwt_horizontal(&scratch.lo[..lo_len], &scratch.hi[..wb], first);
+        } else {
+          idwt_horizontal(&scratch.lo[..lo_len], &scratch.hi[..wb], &mut scratch.swap[..lo_len + wb]);
+          std::mem::swap(&mut scratch.lo, &mut scratch.swap);
+        }
         lo_len += wb;
       }
-      let (wl, wh) = (self.comps[ci].widths[nlx + 1], self.comps[ci].widths[nlx + 2]);
-      extract_line(&precinct.bands[first + nlx + 1], wl, 0, q, &mut self.swap[..wl]);
-      extract_line(&precinct.bands[first + nlx + 2], wh, 0, q, &mut self.hi[..wh]);
-      idwt_horizontal(&self.swap[..wl], &self.hi[..wh], &mut self.hf);
-
-      // Vertical pass. `lo` is the vertical low-pass line p, `hf` the high-pass
-      // line p and `hf_prev` line p-1; plane line 2p-2 is already final.
-      let plane = &mut self.planes[ci];
-      let (lf, hf, hf_prev) = (&self.lo, &self.hf, &self.comps[ci].hf_prev);
-      if p == 0 {
-        for x in 0..w {
-          plane[x] = even(lf[x], hf[x], hf[x]);
-        }
-      } else {
-        let row = 2 * p;
-        for x in 0..w {
-          plane[row * w + x] = even(lf[x], hf_prev[x], hf[x]);
-        }
-        // Line 2p-1 sits between two finished even lines.
-        let (head, tail) = plane.split_at_mut((row - 1) * w);
-        let above = &head[(row - 2) * w..];
-        let (middle, below) = tail.split_at_mut(w);
-        for x in 0..w {
-          middle[x] = odd(hf_prev[x], above[x], below[x]);
-        }
-      }
-      if p == self.precinct_count - 1 {
-        // Bottom boundary: the final line extends symmetrically off the last
-        // even one. With a single precinct that even line is line 0.
-        let (head, last) = plane.split_at_mut((2 * p + 1) * w);
-        let above = &head[2 * p * w..];
-        for x in 0..w {
-          last[x] = hf[x].wrapping_add(above[x]);
-        }
-      }
-      std::mem::swap(&mut self.comps[ci].hf_prev, &mut self.hf);
+      // The last two bands are the vertical high-pass line.
+      let (wl, wh) = (widths[nlx + 1], widths[nlx + 2]);
+      extract_line(&bands[nlx + 1], wl, 0, q, &mut scratch.lo[..wl]);
+      extract_line(&bands[nlx + 2], wh, 0, q, &mut scratch.hi[..wh]);
+      idwt_horizontal(&scratch.lo[..wl], &scratch.hi[..wh], second);
     }
-    Ok(())
   }
 
-  /// Take the reconstructed planes, one per component in component order,
-  /// each `plane_width * plane_height` in the `Bw` domain.
-  pub fn finish(self) -> Result<Vec<Vec<i32>>> {
-    if self.next != self.precinct_count {
-      return Err(RawlerError::decoder_failed(format!(
-        "JPEG XS: only {} of {} precincts were transformed",
-        self.next, self.precinct_count
-      )));
-    }
-    Ok(self.planes)
+  /// Vertical pass over whole planes, once [`Self::horizontal`] has run for
+  /// every precinct.
+  pub fn vertical(&self, planes: &mut [Vec<i32>]) {
+    let w = self.plane_width;
+    planes
+      .par_iter_mut()
+      .zip(&self.comps)
+      .filter(|(_, comp)| !comp.suppressed)
+      .for_each(|(plane, _)| idwt_vertical(plane, w));
   }
+}
+
+/// One level of inverse vertical 5/3 lifting in place on a plane whose even
+/// rows hold the low-pass lines and odd rows the high-pass lines. The edges
+/// extend symmetrically, as in [`idwt_horizontal`]; the height is even.
+fn idwt_vertical(plane: &mut [i32], w: usize) {
+  let (mut evens, mut odds): (Vec<&mut [i32]>, Vec<&mut [i32]>) = plane.chunks_exact_mut(2 * w).map(|pair| pair.split_at_mut(w)).unzip();
+  // Even rows read the high-pass rows either side of them.
+  evens.par_iter_mut().enumerate().for_each(|(p, row)| {
+    let (before, after) = (&odds[p.saturating_sub(1)], &odds[p]);
+    for (x, v) in row.iter_mut().enumerate() {
+      *v = even(*v, before[x], after[x]);
+    }
+  });
+  // Odd rows interpolate between adjacent finished even rows (bottom row extends symmetrically).
+  odds.par_iter_mut().enumerate().for_each(|(p, row)| {
+    let above = &evens[p];
+    match evens.get(p + 1) {
+      Some(below) => {
+        for (x, v) in row.iter_mut().enumerate() {
+          *v = odd(*v, above[x], below[x]);
+        }
+      }
+      None => {
+        for (x, v) in row.iter_mut().enumerate() {
+          *v = v.wrapping_add(above[x]);
+        }
+      }
+    }
+  });
 }
 
 #[cfg(test)]
@@ -534,6 +532,20 @@ mod tests {
       .collect()
   }
 
+  /// Both passes over a single-component frame's precincts.
+  fn inverse(header: &Header, topology: &Topology, precincts: &[Precinct]) -> Vec<Vec<i32>> {
+    let idwt = Idwt::new(header, topology).expect("Idwt builds");
+    let mut planes = idwt.planes();
+    let mut scratch = idwt.scratch();
+    let rows = planes[0].chunks_exact_mut(Idwt::PRECINCT_HEIGHT * header.plane_width());
+    assert_eq!(rows.len(), precincts.len());
+    for (precinct, rows) in precincts.iter().zip(rows) {
+      idwt.horizontal(precinct, [rows], &mut scratch);
+    }
+    idwt.vertical(&mut planes);
+    planes
+  }
+
   #[test]
   fn reconstructs_a_decomposed_plane_exactly() {
     // The 5/3 wavelet is reversible, so a forward transform of a random
@@ -543,11 +555,7 @@ mod tests {
       let (header, topology) = synthetic(grid, nlx);
       let (w, h) = (header.plane_width(), header.plane_height());
       let plane = noise(w * h, grid as u64 * 31 + nlx as u64);
-      let mut idwt = Idwt::new(&header, &topology).expect("Idwt builds");
-      for precinct in forward_plane(&plane, w, h, &topology) {
-        idwt.push_precinct(&precinct).expect("precinct transforms");
-      }
-      let planes = idwt.finish().expect("all precincts arrived");
+      let planes = inverse(&header, &topology, &forward_plane(&plane, w, h, &topology));
       assert_eq!(planes[0], plane, "grid {} nlx {}", grid, nlx);
     }
   }
@@ -558,41 +566,20 @@ mod tests {
     header.fq = 4;
     let (w, h) = (header.plane_width(), header.plane_height());
     let plane = noise(w * h, 7);
-    let mut idwt = Idwt::new(&header, &topology).expect("Idwt builds");
-    for p in 0..h / 2 {
-      let coeff: Vec<u16> = plane[2 * p * w..(2 * p + 2) * w].iter().map(|&v| sm(v)).collect();
-      idwt
-        .push_precinct(&Precinct {
-          bands: vec![BandData {
-            gtli: 0,
-            // Each line carries its own GCLI array of ceil(width / Ng) entries,
-            // so two lines need twice that. Not ceil(2 * width / Ng), which
-            // rounds differently whenever width is not a multiple of Ng.
-            gcli: vec![0; 2 * w.div_ceil(4)],
-            coeff,
-          }],
-        })
-        .expect("precinct copies");
-    }
-    let planes = idwt.finish().unwrap();
+    let precincts: Vec<Precinct> = (0..h / 2)
+      .map(|p| Precinct {
+        bands: vec![BandData {
+          gtli: 0,
+          // Each line carries its own GCLI array of ceil(width / Ng) entries,
+          // so two lines need twice that. Not ceil(2 * width / Ng), which
+          // rounds differently whenever width is not a multiple of Ng.
+          gcli: vec![0; 2 * w.div_ceil(4)],
+          coeff: plane[2 * p * w..(2 * p + 2) * w].iter().map(|&v| sm(v)).collect(),
+        }],
+      })
+      .collect();
+    let planes = inverse(&header, &topology, &precincts);
     let expected: Vec<i32> = plane.iter().map(|&v| v << 4).collect();
     assert_eq!(planes[0], expected);
-  }
-
-  #[test]
-  fn refuses_a_short_or_overlong_frame() {
-    let (header, topology) = synthetic(12, 2);
-    let (w, h) = (header.plane_width(), header.plane_height());
-    let precincts = forward_plane(&noise(w * h, 3), w, h, &topology);
-
-    let mut idwt = Idwt::new(&header, &topology).unwrap();
-    idwt.push_precinct(&precincts[0]).unwrap();
-    assert!(idwt.finish().is_err(), "finish before all precincts must fail");
-
-    let mut idwt = Idwt::new(&header, &topology).unwrap();
-    for p in &precincts {
-      idwt.push_precinct(p).unwrap();
-    }
-    assert!(idwt.push_precinct(&precincts[0]).is_err(), "excess precinct must fail");
   }
 }

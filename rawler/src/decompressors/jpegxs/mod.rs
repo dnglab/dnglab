@@ -19,15 +19,17 @@
 //! * packets within a precinct are ordered subband-major, and the weights
 //!   table is stored in that same order.
 
-pub mod bitreader;
-pub mod dwt;
-pub mod entropy;
-pub mod header;
-pub mod mct;
-pub mod pi;
+mod dwt;
+mod entropy;
+mod header;
+mod mct;
+mod pi;
 
-use crate::RawlerError;
 use crate::Result;
+use crate::alloc_image_ok;
+use crate::pixarray::PixU16;
+use rayon::prelude::*;
+use std::ops::Range;
 
 /// Locates external reference data for the entropy cross-check tests (output
 /// of the patched SVT-JPEG-XS decoder, which is too large to check in). Point
@@ -40,7 +42,7 @@ use crate::Result;
 /// they fail.
 #[cfg(test)]
 pub(crate) mod reference {
-  use std::path::PathBuf;
+  use std::path::{Path, PathBuf};
 
   pub fn dir(test: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("RAWLER_JPEGXS_REFERENCE");
@@ -50,23 +52,15 @@ pub(crate) mod reference {
     dir.map(PathBuf::from)
   }
 
-  pub fn read(dir: &PathBuf, name: &str) -> Vec<u8> {
+  pub fn read(dir: &Path, name: &str) -> Vec<u8> {
     std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("RAWLER_JPEGXS_REFERENCE is set but {} is unreadable: {}", name, e))
   }
-}
-
-/// Decode a Nikon HE/HE* codestream into its four Bayer quad planes `(R, G1,
-/// G2, B)`, each half the CFA grid in both axes, as 14-bit sensor values.
-pub fn decode_planes(stream: &[u8]) -> Result<(header::Header, Vec<Vec<u16>>)> {
-  let header = header::parse(stream)?;
-  check_profile(&header, stream.len())?;
-  decode_checked(stream, header)
 }
 
 /// Validates that the parsed header matches the Nikon HE/HE* profile before
 /// allocating decode buffers.
 fn check_profile(header: &header::Header, stream_len: usize) -> Result<()> {
-  let unsupported = |what: String| Err(RawlerError::decoder_failed(format!("JPEG XS: unsupported codestream, {}", what)));
+  let unsupported = |what: String| Err(decoder_error!("JPEG XS: unsupported codestream, {}", what));
   if header.components.len() != 4 {
     return unsupported(format!("{} components", header.components.len()));
   }
@@ -96,61 +90,110 @@ fn check_profile(header: &header::Header, stream_len: usize) -> Result<()> {
   // Require at least 0.5 bits per photosite so tiny malformed streams cannot
   // trigger huge allocations.
   if stream_len < (w / 2) * (h / 4) / 2 {
-    return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: {} bytes cannot hold a {}x{} frame",
-      stream_len, w, h
-    )));
+    return Err(decoder_error!("JPEG XS: {} bytes cannot hold a {}x{} frame", stream_len, w, h));
   }
   Ok(())
 }
 
-fn decode_checked(stream: &[u8], header: header::Header) -> Result<(header::Header, Vec<Vec<u16>>)> {
-  let topology = pi::build(&header)?;
-  let mut idwt = dwt::Idwt::new(&header, &topology)?;
-
+/// Scans slice headers and precinct lengths to find each slice's byte range.
+fn locate_slices(stream: &[u8], header: &header::Header, topology: &pi::Topology) -> Result<Vec<Range<usize>>> {
+  let mut slices = Vec::with_capacity(header.slice_count());
   let mut offset = header.first_slice;
   let mut remaining = header.precinct_count();
   for slice in 0..header.slice_count() {
-    // SLH: the marker, a length of 4 and the slice's index.
+    // SLH: marker (0xff20), length (4), big-endian slice index.
     let index = (slice as u16).to_be_bytes();
     if stream.get(offset..offset + 6) != Some(&[0xff, 0x20, 0x00, 0x04, index[0], index[1]]) {
-      return Err(RawlerError::decoder_failed(format!("JPEG XS: no SLH marker for slice {}", slice)));
+      return Err(decoder_error!("JPEG XS: no SLH marker for slice {}", slice));
     }
     offset += 6;
-    // Vertical prediction chains through the slice and resets at its start.
-    let mut top: Option<entropy::Precinct> = None;
+    let start = offset;
     for _ in 0..remaining.min(header.slice_height as usize) {
-      let (precinct, next) = entropy::decode_precinct(stream, offset, &header, &topology, top.as_ref())?;
-      offset = next;
-      idwt.push_precinct(&precinct)?;
-      top = Some(precinct);
+      let stride = entropy::PrecinctHeader::parse(stream, offset, topology.bands.len())?.stride();
+      offset = offset
+        .checked_add(stride)
+        .filter(|&end| end <= stream.len())
+        .ok_or_else(|| decoder_error!("JPEG XS: slice {} runs past the {} byte codestream", slice, stream.len()))?;
       remaining -= 1;
     }
+    slices.push(start..offset);
   }
   if stream.get(offset..offset + 2) != Some(&[0xff, 0x11]) {
-    return Err(RawlerError::decoder_failed("JPEG XS: no EOC marker after the last slice"));
+    return Err(decoder_error!("JPEG XS: no EOC marker after the last slice"));
   }
+  Ok(slices)
+}
 
-  let planes = mct::transform(idwt.finish()?, &header)?;
-  Ok((header, planes))
+/// Entropy-decodes one slice and runs the horizontal wavelet pass into `rows`,
+/// the slice's lines of each component plane.
+fn decode_slice(
+  stream: &[u8],
+  slice: Range<usize>,
+  header: &header::Header,
+  topology: &pi::Topology,
+  idwt: &dwt::Idwt,
+  mut rows: Vec<&mut [i32]>,
+) -> Result<()> {
+  let stream = &stream[..slice.end];
+  let precinct_len = dwt::Idwt::PRECINCT_HEIGHT * header.plane_width();
+  let mut scratch = idwt.scratch();
+  // Vertical prediction chains through the slice and resets at its start.
+  let (mut precinct, mut top) = (entropy::Precinct::new(topology), entropy::Precinct::new(topology));
+  let mut offset = slice.start;
+  for k in 0..rows[0].len() / precinct_len {
+    offset = entropy::decode_precinct(stream, offset, header, topology, (k > 0).then_some(&top), &mut precinct)?;
+    let lines = rows.iter_mut().map(|plane| &mut plane[k * precinct_len..(k + 1) * precinct_len]);
+    idwt.horizontal(&precinct, lines, &mut scratch);
+    std::mem::swap(&mut precinct, &mut top);
+  }
+  debug_assert_eq!(offset, slice.end);
+  Ok(())
+}
+
+/// Decodes a validated codestream into codestream-order component planes in
+/// the coded domain.
+fn decode_planes(stream: &[u8], header: &header::Header) -> Result<Vec<Vec<i32>>> {
+  let topology = pi::build(header)?;
+  let idwt = dwt::Idwt::new(header, &topology)?;
+  let slices = locate_slices(stream, header, &topology)?;
+
+  // Partition each plane into per-slice row ranges.
+  let mut planes = idwt.planes();
+  let slice_len = (header.slice_height as usize).min(header.precinct_count()) * dwt::Idwt::PRECINCT_HEIGHT * header.plane_width();
+  let mut rows: Vec<Vec<&mut [i32]>> = slices.iter().map(|_| Vec::with_capacity(planes.len())).collect();
+  for plane in &mut planes {
+    for (rows, lines) in rows.iter_mut().zip(plane.chunks_mut(slice_len)) {
+      rows.push(lines);
+    }
+  }
+  slices
+    .into_par_iter()
+    .zip(rows)
+    .try_for_each(|(slice, rows)| decode_slice(stream, slice, header, &topology, &idwt, rows))?;
+
+  idwt.vertical(&mut planes);
+  Ok(planes)
 }
 
 /// Decode a Nikon HE/HE* codestream into a `width` x `height` RGGB CFA mosaic.
 /// Rejects streams whose header dimensions do not match `(width, height)`
 /// before allocating.
-pub fn decode(stream: &[u8], width: usize, height: usize) -> Result<(Vec<u16>, usize, usize)> {
+pub fn decode(stream: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
   let header = header::parse(stream)?;
   if (header.grid_width as usize, header.grid_height as usize) != (width, height) {
-    return Err(RawlerError::decoder_failed(format!(
+    return Err(decoder_error!(
       "JPEG XS: codestream is {}x{} but container expects {}x{}",
-      header.grid_width, header.grid_height, width, height
-    )));
+      header.grid_width,
+      header.grid_height,
+      width,
+      height
+    ));
   }
   check_profile(&header, stream.len())?;
-  let (header, planes) = decode_checked(stream, header)?;
-  let (w, h) = (header.plane_width(), header.plane_height());
-  let mosaic = mct::interleave(&planes, w, h)?;
-  Ok((mosaic, 2 * w, 2 * h))
+  let mut image = alloc_image_ok!(width, height, dummy);
+  let planes = decode_planes(stream, &header)?;
+  mct::assemble(planes, &header, image.pixels_mut())?;
+  Ok(image)
 }
 
 #[cfg(test)]
@@ -196,10 +239,10 @@ mod tests {
     // Max-dimension header with a tiny payload must fail the size check before allocating.
     let mut bytes = SAMPLE;
     bytes[50..54].copy_from_slice(&[0xff, 0xfe, 0xff, 0xfc]);
-    let err = decode_planes(&bytes).expect_err("rejected").to_string();
+    let err = decode(&bytes, 65534, 65532, false).err().expect("rejected").to_string();
     assert!(err.contains("cannot hold a 65534x65532 frame"), "{}", err);
 
-    let err = decode(&SAMPLE, 6064, 4044).expect_err("rejected").to_string();
+    let err = decode(&SAMPLE, 6064, 4044, false).err().expect("rejected").to_string();
     assert!(err.contains("6064x4040 but container expects 6064x4044"), "{}", err);
   }
 
@@ -229,9 +272,8 @@ mod tests {
         .windows(signature.len())
         .position(|w| w == signature)
         .unwrap_or_else(|| panic!("{}: no codestream", name));
-      let (mosaic, w, h) = decode(&nef[at..], width, height).unwrap_or_else(|e| panic!("{}: {}", name, e));
-      assert_eq!((w, h), (width, height), "{}", name);
-      let bytes: Vec<u8> = mosaic.iter().flat_map(|v| v.to_le_bytes()).collect();
+      let image = decode(&nef[at..], width, height, false).unwrap_or_else(|e| panic!("{}: {}", name, e));
+      let bytes: Vec<u8> = image.pixels().iter().flat_map(|v| v.to_le_bytes()).collect();
       assert_eq!(format!("{:x}", md5::compute(&bytes)), want, "{}", name);
     }
   }
