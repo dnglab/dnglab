@@ -39,29 +39,43 @@ use super::pi::Topology;
 use crate::RawlerError;
 use crate::Result;
 
+/// Even output sample of the inverse 5/3 lifting step: `low - ((high_before + high_after + 2) >> 2)`.
+#[inline]
+fn even(low: i32, high_before: i32, high_after: i32) -> i32 {
+  low.wrapping_sub(high_before.wrapping_add(high_after).wrapping_add(2) >> 2)
+}
+
+/// Odd output sample of the inverse 5/3 lifting step: `high + ((even_before + even_after) >> 1)`.
+#[inline]
+fn odd(high: i32, even_before: i32, even_after: i32) -> i32 {
+  high.wrapping_add(even_before.wrapping_add(even_after) >> 1)
+}
+
 /// One level of inverse horizontal 5/3 lifting, interleaving the low-pass
 /// (even samples) and high-pass (odd samples) halves of one line.
 ///
 /// The edges use symmetric extension, as the reference decoder does: the
 /// first even sample sees the first high-pass twice, and the tail depends on
 /// whether the output length is odd or even. Inputs arrive already shifted,
-/// and nothing is scaled here.
+/// and nothing is scaled here. Uses wrapping arithmetic so crafted streams
+/// cannot panic on overflow.
 fn idwt_horizontal(lf: &[i32], hf: &[i32], out: &mut [i32]) {
   let len = out.len();
   debug_assert!(len >= 2);
   debug_assert_eq!(lf.len(), len - len / 2);
   debug_assert_eq!(hf.len(), len / 2);
 
-  out[0] = lf[0] - ((hf[0] + 1) >> 1);
+  out[0] = even(lf[0], hf[0], hf[0]);
   for k in 0..(len - 2) / 2 {
-    out[2 * k + 2] = lf[k + 1] - ((hf[k] + hf[k + 1] + 2) >> 2);
-    out[2 * k + 1] = hf[k] + ((out[2 * k] + out[2 * k + 2]) >> 1);
+    out[2 * k + 2] = even(lf[k + 1], hf[k], hf[k + 1]);
+    out[2 * k + 1] = odd(hf[k], out[2 * k], out[2 * k + 2]);
   }
   if len % 2 == 1 {
-    out[len - 1] = lf[lf.len() - 1] - ((hf[hf.len() - 1] + 1) >> 1);
-    out[len - 2] = hf[hf.len() - 1] + ((out[len - 3] + out[len - 1]) >> 1);
+    let last = hf[hf.len() - 1];
+    out[len - 1] = even(lf[lf.len() - 1], last, last);
+    out[len - 2] = odd(last, out[len - 3], out[len - 1]);
   } else {
-    out[len - 1] = hf[hf.len() - 1] + out[len - 2];
+    out[len - 1] = hf[hf.len() - 1].wrapping_add(out[len - 2]);
   }
 }
 
@@ -291,28 +305,28 @@ impl Idwt {
       let (lf, hf, hf_prev) = (&self.lo, &self.hf, &self.comps[ci].hf_prev);
       if p == 0 {
         for x in 0..w {
-          plane[x] = lf[x] - ((hf[x] + 1) >> 1);
+          plane[x] = even(lf[x], hf[x], hf[x]);
         }
       } else {
-        let even = 2 * p;
+        let row = 2 * p;
         for x in 0..w {
-          plane[even * w + x] = lf[x] - ((hf_prev[x] + hf[x] + 2) >> 2);
+          plane[row * w + x] = even(lf[x], hf_prev[x], hf[x]);
         }
         // Line 2p-1 sits between two finished even lines.
-        let (head, tail) = plane.split_at_mut((even - 1) * w);
-        let above = &head[(even - 2) * w..];
-        let (odd, below) = tail.split_at_mut(w);
+        let (head, tail) = plane.split_at_mut((row - 1) * w);
+        let above = &head[(row - 2) * w..];
+        let (middle, below) = tail.split_at_mut(w);
         for x in 0..w {
-          odd[x] = hf_prev[x] + ((above[x] + below[x]) >> 1);
+          middle[x] = odd(hf_prev[x], above[x], below[x]);
         }
       }
       if p == self.precinct_count - 1 {
         // Bottom boundary: the final line extends symmetrically off the last
         // even one. With a single precinct that even line is line 0.
         let (head, last) = plane.split_at_mut((2 * p + 1) * w);
-        let even = &head[2 * p * w..];
+        let above = &head[2 * p * w..];
         for x in 0..w {
-          last[x] = hf[x] + even[x];
+          last[x] = hf[x].wrapping_add(above[x]);
         }
       }
       std::mem::swap(&mut self.comps[ci].hf_prev, &mut self.hf);
@@ -428,6 +442,7 @@ mod tests {
       bw: 18,
       fq: 0,
       br: 4,
+      fslc: 0,
       ppoc: 1,
       cpih: 0,
       nlx: 5,
@@ -446,6 +461,11 @@ mod tests {
       }],
       weights: Vec::new(),
       first_slice: 0,
+      curve: super::super::header::Curve {
+        offset: 4032,
+        gain: 84429,
+        knee: 16255,
+      },
     };
     header.weights = vec![(0, 0); header.total_bands()];
     let topology = pi::build(&header).expect("topology builds");
@@ -575,10 +595,4 @@ mod tests {
     }
     assert!(idwt.push_precinct(&precincts[0]).is_err(), "excess precinct must fail");
   }
-
-  // The whole-stream comparison against the C reference decoder lives in
-  // super::mct's tests: the C decoder's MCT-disabled output paths are broken
-  // (they crash and write truncated planes), so the transform is verified
-  // end-to-end (entropy, IDWT, inverse MCT, decompanding) against
-  // the C decoder's final planes instead of post-IDWT intermediates.
 }

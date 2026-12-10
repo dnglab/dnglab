@@ -1,188 +1,128 @@
 // SPDX-License-Identifier: LGPL-2.1
 // Copyright 2026
+//
+// `inverse_star_tetrix` and its helpers are adapted from ticoraw's
+// `crates/ticoraw/src/mct.rs`, Copyright (c) Luka Jovanovic, used under its
+// MIT license.
 
 //! Output stage of the Nikon "High Efficiency" NEF decoder: inverse colour
-//! transform, decompanding and CFA mosaic assembly.
+//! transform, transfer curve, and CFA mosaic assembly.
 //!
-//! The four decoded planes are not the Bayer channels. They are a star-tetrix
-//! (TETRIX) decorrelation of them, `(Y, Cr, Δ, Cb)`, even though the header
-//! says `Cpih = 0`. The `CTS` and `CRG` markers that would carry the
-//! transform parameters are missing, so the parameters are fixed here to
-//! `Cf = 3`, `e1 = e2 = 1` and CFA pattern type 0 (RGGB).
+//! The four decoded planes are a star-tetrix decorrelation of the Bayer
+//! channels in `(Y, Cr, Δ, Cb)` order, even though the header declares
+//! `Cpih = 0` and omits `CTS`/`CRG`. The lifting steps follow ISO/IEC 21122-1
+//! Annex F with `e1 = e2 = 0`, no chroma gains, and Nikon's quad layout:
+//! `Cr` on red, `Y` on red-row green, `Δ` on blue-row green, and `Cb` on blue
+//! (Table F.10 swaps `Y` and `Δ`).
 //!
-//! Nikon needs three things on top of the standard inverse:
+//! Samples are companded via two quadratics meeting at a knee, with parameters
+//! stored in the `PIH` vendor payload ([`Curve`]) instead of an `NLT` marker.
+//! Below the knee the quadratic is negated so values below black are preserved.
 //!
-//! * the chroma planes come out low by a small constant factor, so they are
-//!   scaled up first: Cb by 4339/4096, Cr by 4178/4096;
-//! * the planes are stored as `(Y, Cr, Δ, Cb)` while the standard inverse
-//!   wants `(Y, Cb, Cr, Δ)`, so they are permuted `0312`;
-//! * the coded samples are square-root companded rather than sensor values,
-//!   and are decompanded at the very end as `x = (v + V0)² / D + C`, with
-//!   `V0 = 16158`, `D = 191488` and `C = 1050`, close to the 1008 black
-//!   level, clamped to the component depth. That replaces the standard linear
-//!   `(v + 2^(Bw-1) + 2^(Fq-1)) >> Fq` output scaling. `v` is the
-//!   [`super::dwt`] output after the inverse colour transform, still in the
-//!   zero-centred `Bw` domain.
-//!
-//! The chroma gains and the three companding constants are fitted against
-//! lossless shots of a single scene rather than read from the stream, so they
-//! are probably about right rather than exact. Whether they hold for other
-//! cameras is untested.
+//! Geometry, boundary reflection, and curve arithmetic follow ticoraw
+//! (`docs/FORMAT.md`, MIT OR Apache-2.0) and LibRaw (`src/decoders/nikonhe.cpp`,
+//! LGPL-2.1 OR CDDL-1.0).
 
+use super::header::Curve;
 use super::header::Header;
 use crate::RawlerError;
 use crate::Result;
 
-/// Chroma gains in 1/4096 units, applied before the inverse star-tetrix.
-const CB_GAIN: i64 = 4339; // 1.0594
-const CR_GAIN: i64 = 4178; // 1.0200
+/// Component plane with edge-clamped indexing (symmetric mosaic reflection
+/// maps out-of-bounds neighbours to the nearest same-component sample).
+#[derive(Clone, Copy)]
+struct Plane<'a> {
+  data: &'a [i32],
+  w: usize,
+  h: usize,
+}
 
-/// Square-root companding constants. The encoder was fed
-/// `sqrt((x - C) * D) - V0`, level-shifted to an ordinary 14-bit sample.
-const NLT_V0: i64 = 16158;
-const NLT_D: i64 = 191488;
-const NLT_C: i64 = 1050;
+impl Plane<'_> {
+  #[inline]
+  fn at(&self, y: isize, x: isize) -> i32 {
+    let y = y.clamp(0, self.h as isize - 1) as usize;
+    let x = x.clamp(0, self.w as isize - 1) as usize;
+    self.data[y * self.w + x]
+  }
+}
 
-/// Displacement of each spec-order component on the CFA grid (ISO/IEC 21122-1
-/// Table F.10, CFA pattern type 0): `(Δx, Δy)` for `(Y, Cb, Cr, Δ)`.
-const DISPLACEMENT: [(i32, i32); 4] = [(0, 1), (1, 1), (0, 0), (1, 0)];
+/// Adds `f(y, x)` to every sample of `target` using wrapping arithmetic.
+fn lift(target: &mut [i32], w: usize, f: impl Fn(isize, isize) -> i32) {
+  for (y, row) in target.chunks_exact_mut(w).enumerate() {
+    for (x, v) in row.iter_mut().enumerate() {
+      *v = v.wrapping_add(f(y as isize, x as isize));
+    }
+  }
+}
 
-/// Spec-order component index by CFA grid parity (Table F.11, pattern type
-/// 0), indexed `[x % 2][y % 2]`.
-const COMPONENT_AT: [[usize; 2]; 2] = [[2, 0], [3, 1]];
+#[inline]
+fn sum4(a: i32, b: i32, c: i32, d: i32) -> i32 {
+  a.wrapping_add(b).wrapping_add(c).wrapping_add(d)
+}
 
-/// The CFA-grid neighbour read all four inverse steps share (Table F.12).
+/// Inverse star-tetrix transform in place on codestream-order planes
+/// `(Y, Cr, Δ, Cb)`, producing `(G1, R, G2, B)`.
+fn inverse_star_tetrix(planes: &mut [Vec<i32>; 4], w: usize, h: usize) {
+  let [yp, rp, dp, bp] = planes;
+  // Average step: Y -= avg(diagonal Δ) / 2.
+  {
+    let d = Plane { data: dp, w, h };
+    lift(yp, w, |y, x| -(sum4(d.at(y - 1, x), d.at(y - 1, x + 1), d.at(y, x), d.at(y, x + 1)) >> 3));
+  }
+  // Delta step: Δ += avg(diagonal Y).
+  {
+    let g = Plane { data: yp, w, h };
+    lift(dp, w, |y, x| sum4(g.at(y, x - 1), g.at(y, x), g.at(y + 1, x - 1), g.at(y + 1, x)) >> 2);
+  }
+  // Y step: greens -= avg(orthogonal chroma) / 2.
+  {
+    let r = Plane { data: rp, w, h };
+    let b = Plane { data: bp, w, h };
+    lift(yp, w, |y, x| -(sum4(r.at(y, x), r.at(y, x + 1), b.at(y - 1, x), b.at(y, x)) >> 3));
+    lift(dp, w, |y, x| -(sum4(b.at(y, x - 1), b.at(y, x), r.at(y, x), r.at(y + 1, x)) >> 3));
+  }
+  // Chroma step: R and B += avg(orthogonal greens).
+  {
+    let g = Plane { data: yp, w, h };
+    let d = Plane { data: dp, w, h };
+    lift(rp, w, |y, x| sum4(g.at(y, x - 1), g.at(y, x), d.at(y - 1, x), d.at(y, x)) >> 2);
+    lift(bp, w, |y, x| sum4(d.at(y, x), d.at(y, x + 1), g.at(y, x), g.at(y + 1, x)) >> 2);
+  }
+}
+
+/// Applies the transfer curve to one zero-centred coded sample (carrying its
+/// `Fq` fractional bits) and returns a 14-bit raw value.
 ///
-/// Component `c`'s sample `(x, y)` sits at grid position `(2x + Δx, 2y + Δy)`;
-/// the step reads the grid sample offset `(rx, ry)` from there, reflecting at
-/// the plane edges. With `Cf = 3` a vertical offset also reflects whenever it
-/// would leave the component's own quad row (`ry + Δy` outside `0..=1`), which
-/// keeps the vertical taps inside the two grid rows the quad spans. The
-/// landing parity picks the plane, per [`COMPONENT_AT`].
+/// Re-centres `v` into `[0, 65535]`. Above the knee, scales by `gain` (Q16)
+/// and squares; below, negates the square. Combines the `>> 16` and `>> 2`
+/// half-up roundings into a single `>> 18` shift.
 #[inline]
-fn access(comps: &[Vec<i32>; 4], c: usize, x: usize, y: usize, w: usize, h: usize, mut rx: i32, mut ry: i32) -> i32 {
-  let (dx, dy) = DISPLACEMENT[c];
-  if 2 * x as i32 + rx + dx < 0 || 2 * x as i32 + rx + dx >= 2 * w as i32 {
-    rx = -rx;
-  }
-  if ry + dy < 0 || ry + dy > 1 || 2 * y as i32 + ry + dy < 0 || 2 * y as i32 + ry + dy >= 2 * h as i32 {
-    ry = -ry;
-  }
-  let gx = 2 * x as i32 + rx + dx;
-  let gy = 2 * y as i32 + ry + dy;
-  let plane = COMPONENT_AT[(gx % 2) as usize][(gy % 2) as usize];
-  comps[plane][(gy / 2) as usize * w + (gx / 2) as usize]
+fn decompand(v: i32, curve: &Curve) -> u16 {
+  let d = (v as i64 + 32768).clamp(0, 65535) - curve.knee;
+  let q = if d < 0 {
+    -(d * d)
+  } else {
+    let s = (d * curve.gain + 32768) >> 16;
+    s * s
+  };
+  ((q + (curve.offset << 16) + 32768 + 131072) >> 18).clamp(0, 16383) as u16
 }
 
-/// Sum of component `c`'s four diagonal grid neighbours.
-#[inline]
-fn diagonals(comps: &[Vec<i32>; 4], c: usize, x: usize, y: usize, w: usize, h: usize) -> i32 {
-  access(comps, c, x, y, w, h, -1, -1) + access(comps, c, x, y, w, h, 1, -1) + access(comps, c, x, y, w, h, -1, 1) + access(comps, c, x, y, w, h, 1, 1)
-}
-
-/// Sum of component `c`'s four orthogonal grid neighbours.
-#[inline]
-fn cross(comps: &[Vec<i32>; 4], c: usize, x: usize, y: usize, w: usize, h: usize) -> i32 {
-  access(comps, c, x, y, w, h, -1, 0) + access(comps, c, x, y, w, h, 1, 0) + access(comps, c, x, y, w, h, 0, -1) + access(comps, c, x, y, w, h, 0, 1)
-}
-
-/// Inverse average step (Table F.5): Y regains the Δ diagonal average.
-fn inv_avg_step(comps: &mut [Vec<i32>; 4], w: usize, h: usize) {
-  for y in 0..h {
-    for x in 0..w {
-      let s = diagonals(comps, 0, x, y, w, h);
-      comps[0][y * w + x] -= s >> 3;
-    }
-  }
-}
-
-/// Inverse delta step (Table F.6): Δ regains the Y diagonal average.
-fn inv_delta_step(comps: &mut [Vec<i32>; 4], w: usize, h: usize) {
-  for y in 0..h {
-    for x in 0..w {
-      let s = diagonals(comps, 3, x, y, w, h);
-      comps[3][y * w + x] += s >> 2;
-    }
-  }
-}
-
-/// Inverse Y step (Table F.7): both green positions shed their chroma
-/// cross-average. The general step is
-/// `(2^e2 (b_l + b_r) + 2^e1 (r_t + r_b)) >> 3`, which with `e1 = e2 = 1` is
-/// exactly `sum >> 2`. A stream carrying real CTS markers would default to
-/// `e1 = e2 = 0` instead. Neither green reads the other, so the order of the
-/// two is free.
-fn inv_y_step(comps: &mut [Vec<i32>; 4], w: usize, h: usize) {
-  for c in [0, 3] {
-    for y in 0..h {
-      for x in 0..w {
-        let s = cross(comps, c, x, y, w, h);
-        comps[c][y * w + x] -= s >> 2;
-      }
-    }
-  }
-}
-
-/// Inverse CbCr step (Table F.8): Cb and Cr regain the green cross-average.
-fn inv_cbcr_step(comps: &mut [Vec<i32>; 4], w: usize, h: usize) {
-  for c in [1, 2] {
-    for y in 0..h {
-      for x in 0..w {
-        let s = cross(comps, c, x, y, w, h);
-        comps[c][y * w + x] += s >> 2;
-      }
-    }
-  }
-}
-
-/// Inverse star-tetrix transform (Table F.4) for `Cf = 3`, `e1 = e2 = 1`,
-/// CFA pattern type 0. Consumes planes in spec order `(Y, Cb, Cr, Δ)` and
-/// leaves them as the four Bayer quad planes `(R, G1, G2, B)`, quad positions
-/// `(0,0), (0,1), (1,0), (1,1)` in `(row, column)` terms.
-fn inverse_star_tetrix(comps: &mut [Vec<i32>; 4], w: usize, h: usize) {
-  inv_avg_step(comps, w, h);
-  inv_delta_step(comps, w, h);
-  inv_y_step(comps, w, h);
-  inv_cbcr_step(comps, w, h);
-  // The transform leaves R at parity (0, 0) -> slot 2 and B at (1, 1) ->
-  // slot 1 (see COMPONENT_AT); swap into R, G1, G2, B order.
-  comps.swap(0, 2);
-  comps.swap(1, 3);
-}
-
-/// Scale one chroma plane by `gain / 4096`, rounding to nearest.
-fn scale_chroma(plane: &mut [i32], gain: i64) {
-  for v in plane.iter_mut() {
-    *v = ((*v as i64 * gain + (1 << 11)) >> 12) as i32;
-  }
-}
-
-/// Undo the square-root companding of one `Bw`-domain sample, producing a
-/// sensor value clamped to `depth` bits.
-#[inline]
-fn decompand(v: i32, max: i64) -> u16 {
-  let t = (v as i64 + NLT_V0).max(0);
-  let x = (t * t + NLT_D / 2) / NLT_D + NLT_C;
-  x.clamp(0, max) as u16
-}
-
-/// Run the whole output stage on the planes [`super::dwt::Idwt::finish`]
-/// returns, in the component order of the codestream: chroma gains, the
-/// `0312` permutation into spec order, the inverse star-tetrix and the
-/// square-root decompanding. Returns the four Bayer quad planes `(R, G1, G2,
-/// B)` as sensor values; [`interleave`] assembles them into the mosaic.
+/// Runs the inverse star-tetrix transform and transfer curve on the planes
+/// returned by [`super::dwt::Idwt::finish`] (in codestream order), returning
+/// the four Bayer quad planes `(R, G1, G2, B)`.
 pub fn transform(planes: Vec<Vec<i32>>, header: &Header) -> Result<Vec<Vec<u16>>> {
   let (w, h) = (header.plane_width(), header.plane_height());
-  let planes: [Vec<i32>; 4] = planes
+  let mut planes: [Vec<i32>; 4] = planes
     .try_into()
     .map_err(|p: Vec<Vec<i32>>| RawlerError::decoder_failed(format!("JPEG XS: the star-tetrix inverse needs 4 planes, got {}", p.len())))?;
 
+  // Coded width is Bw - 2 (two guard bits) and must match the 16->14 bit curve.
   let depths: Vec<u8> = header.components.iter().map(|c| c.bit_depth).collect();
-  let depth = depths.first().copied().unwrap_or(0);
-  if depths.len() != 4 || depths.iter().any(|&d| d != depth) || depth == 0 || depth > 15 {
+  if depths != [Curve::RAW_DEPTH; 4] || header.bw != Curve::CODED_DEPTH + 2 {
     return Err(RawlerError::decoder_failed(format!(
-      "JPEG XS: the star-tetrix inverse needs 4 components of one depth in 1..=15, got {:?}",
-      depths
+      "JPEG XS: output stage requires 4x14-bit components with Bw = 18, got {:?} with Bw = {}",
+      depths, header.bw
     )));
   }
   if w == 0 || h == 0 || planes.iter().any(|p| p.len() != w * h) {
@@ -192,15 +132,16 @@ pub fn transform(planes: Vec<Vec<i32>>, header: &Header) -> Result<Vec<Vec<u16>>
     )));
   }
 
-  // Nikon order (Y, Cr, Δ, Cb) -> spec order (Y, Cb, Cr, Δ).
-  let [y, cr, delta, cb] = planes;
-  let mut comps = [y, cb, cr, delta];
-  scale_chroma(&mut comps[1], CB_GAIN);
-  scale_chroma(&mut comps[2], CR_GAIN);
-  inverse_star_tetrix(&mut comps, w, h);
+  inverse_star_tetrix(&mut planes, w, h);
 
-  let max = (1i64 << depth) - 1;
-  Ok(comps.into_iter().map(|plane| plane.into_iter().map(|v| decompand(v, max)).collect()).collect())
+  let [g1, r, g2, b] = planes;
+  let curve = &header.curve;
+  Ok(
+    [r, g1, g2, b]
+      .into_iter()
+      .map(|plane| plane.into_iter().map(|v| decompand(v, curve)).collect())
+      .collect(),
+  )
 }
 
 /// Interleave the four Bayer quad planes, each `w` x `h`, into the `2w` x
@@ -242,46 +183,158 @@ mod tests {
     header
   }
 
+  const CURVE: Curve = Curve {
+    offset: 4032,
+    gain: 84429,
+    knee: 16255,
+  };
+
   #[test]
   fn decompands_known_values() {
-    // v = 0 sits near mid-grey: (16158² + 95744) / 191488 + 1050.
-    assert_eq!(decompand(0, 16383), 2413);
-    // The zero level of the compander: t = 0 collapses to the C offset.
-    assert_eq!(decompand(-16158, 16383), 1050);
-    // Anything below is clamped before squaring, not folded back up.
-    assert_eq!(decompand(-100_000, 16383), 1050);
-    // Large values clamp to the component depth.
-    assert_eq!(decompand(100_000, 16383), 16383);
-    // The largest value that still decompands below the clamp.
-    assert_eq!(decompand(38_026, 16383), 16382);
-    assert_eq!(decompand(38_027, 16383), 16383);
+    // Reference vectors from ticoraw.
+    let vectors = [
+      (-32768, 0),
+      (-20000, 962),
+      (-16513, 1008),
+      (-16000, 1010),
+      (-10000, 1277),
+      (0, 2734),
+      (10000, 5458),
+      (20000, 9449),
+      (26000, 12451),
+      (30000, 14705),
+      (32767, 16383),
+    ];
+    for (v, raw) in vectors {
+      assert_eq!(decompand(v, &CURVE), raw, "v = {}", v);
+    }
+    // Inputs outside the 16-bit coded range saturate.
+    assert_eq!(decompand(-200_000, &CURVE), 0);
+    assert_eq!(decompand(200_000, &CURVE), 16383);
   }
 
   #[test]
-  fn scales_chroma_with_symmetric_rounding_bias() {
-    let mut plane = [4096, -4096, 1, -1, 0, 2048];
-    scale_chroma(&mut plane, CB_GAIN);
-    // (v * 4339 + 2048) >> 12, an arithmetic shift: rounds to nearest,
-    // half away from zero for positives, half towards zero for negatives.
-    assert_eq!(plane, [4339, -4339, 1, -1, 0, 2170]);
-    let mut plane = [4096, -4096];
-    scale_chroma(&mut plane, CR_GAIN);
-    assert_eq!(plane, [4178, -4178]);
+  fn curve_is_monotonic_across_full_range() {
+    let mut last = decompand(-32768, &CURVE);
+    assert_eq!(last, 0);
+    for v in -32767..=32767 {
+      let x = decompand(v, &CURVE);
+      assert!(x >= last, "falls at v = {}", v);
+      assert!(x - last <= 1, "jumps at v = {}", v);
+      last = x;
+    }
+    assert_eq!(last, 16383);
+    // Knee maps to black level (1008), and negative-branch values continue below it.
+    assert_eq!(decompand((CURVE.knee - 32768) as i32, &CURVE), 1008);
+    assert!(decompand((CURVE.knee - 32768) as i32 - 4000, &CURVE) < 1008);
   }
 
   #[test]
   fn a_flat_grey_frame_stays_flat() {
-    // With zero chroma and zero delta the inverse transform must reproduce
-    // the Y value on all four Bayer positions: avg and cbcr steps add zero,
-    // the delta step rebuilds G2 = Y, and the y step subtracts zero chroma.
+    // With zero chroma and delta, the delta step reconstructs G2 = Y and all
+    // other lifting terms are zero.
     let (w, h) = (6, 4);
     let header = nikon_header(w as u16, h as u16);
     let grey = 123 << header.fq;
     let planes = vec![vec![grey; w * h], vec![0; w * h], vec![0; w * h], vec![0; w * h]];
     let out = transform(planes, &header).expect("transform runs");
-    let expected = decompand(grey, 16383);
+    let expected = decompand(grey, &CURVE);
     for (ci, plane) in out.iter().enumerate() {
       assert!(plane.iter().all(|&v| v == expected), "plane {} is not flat", ci);
+    }
+  }
+
+  /// Forward star-tetrix on `(G1, R, G2, B)` planes (exact inverse of
+  /// [`inverse_star_tetrix`]).
+  fn forward_star_tetrix(planes: &mut [Vec<i32>; 4], w: usize, h: usize) {
+    let [yp, rp, dp, bp] = planes;
+    {
+      let g = Plane { data: yp, w, h };
+      let d = Plane { data: dp, w, h };
+      lift(rp, w, |y, x| -(sum4(g.at(y, x - 1), g.at(y, x), d.at(y - 1, x), d.at(y, x)) >> 2));
+      lift(bp, w, |y, x| -(sum4(d.at(y, x), d.at(y, x + 1), g.at(y, x), g.at(y + 1, x)) >> 2));
+    }
+    {
+      let r = Plane { data: rp, w, h };
+      let b = Plane { data: bp, w, h };
+      lift(yp, w, |y, x| sum4(r.at(y, x), r.at(y, x + 1), b.at(y - 1, x), b.at(y, x)) >> 3);
+      lift(dp, w, |y, x| sum4(b.at(y, x - 1), b.at(y, x), r.at(y, x), r.at(y + 1, x)) >> 3);
+    }
+    {
+      let g = Plane { data: yp, w, h };
+      lift(dp, w, |y, x| -(sum4(g.at(y, x - 1), g.at(y, x), g.at(y + 1, x - 1), g.at(y + 1, x)) >> 2));
+    }
+    {
+      let d = Plane { data: dp, w, h };
+      lift(yp, w, |y, x| sum4(d.at(y - 1, x), d.at(y - 1, x + 1), d.at(y, x), d.at(y, x + 1)) >> 3);
+    }
+  }
+
+  #[test]
+  fn matches_ticoraw_on_a_random_block() {
+    // Reference output from ticoraw 0.2.0's `inverse_star_tetrix` on a 5x4 xorshift block.
+    let (w, h) = (5, 4);
+    #[rustfmt::skip]
+    let mut planes: [Vec<i32>; 4] = [
+      vec![19546, 15435, 13196, -14714, 12047, -16125, -4358, 4369, 268, -10383, 9661, 12433, -12296, -19234, -19620, 4658, -11505, -8143, 3522, -12995],
+      vec![10770, 14639, -13701, 17145, 10703, -19303, -15602, 15246, -14773, 13096, -14398, 9103, 9132, 8195, -4723, -3348, 712, 2651, 6402, -9111],
+      vec![4217, 10102, 16473, -377, 9983, 14994, -18955, 13854, -8271, -5451, -4072, -6976, 1674, 15514, -12684, -9942, 12800, -15315, -11744, -8259],
+      vec![1822, -19095, -19092, 3964, -19602, -8960, 7769, 3110, 16530, -10096, -4919, -15318, 4992, 6652, -9345, -18404, -3945, 8834, -10001, 8226],
+    ];
+    #[rustfmt::skip]
+    let want: [Vec<i32>; 4] = [
+      vec![12336, 13449, 13515, -21587, 9281, -12163, -5581, 3599, -1569, -11077, 13935, 12399, -18320, -21203, -11475, 8927, -8539, -9768, 6427, -5341],
+      vec![18989, 27313, 5139, 15048, 9509, -19733, -21372, 22737, -18692, 6319, -808, 11097, 8784, -5155, -22294, 3406, 3915, -9057, 3029, -15386],
+      vec![4103, 12456, 24199, -157, 3765, 18506, -17791, 7749, -17546, -18224, 7986, -567, -3219, 3670, -19380, 1178, 12993, -25306, -13818, -6804],
+      vec![6005, -7965, -8803, -923, -18169, -8339, 6963, -3020, 1894, -24846, 2651, -15300, -1918, -970, -23239, -10398, -11293, -5831, -11943, 2153],
+    ];
+    inverse_star_tetrix(&mut planes, w, h);
+    assert_eq!(planes, want);
+  }
+
+  #[test]
+  fn inverse_round_trips_forward_transform() {
+    // Verifies that in-place lifting steps do not clobber inputs needed by later steps.
+    let (w, h) = (7, 6);
+    let mut seed = 0x2545_f491u32;
+    let mut next = move || {
+      seed ^= seed << 13;
+      seed ^= seed >> 17;
+      seed ^= seed << 5;
+      (seed % 4000) as i32 - 2000
+    };
+    let mut planes: [Vec<i32>; 4] = std::array::from_fn(|_| (0..w * h).map(|_| next()).collect());
+    for y in 2..5 {
+      for x in 2..5 {
+        planes[3][y * w + x] = 30000;
+      }
+    }
+    let want = planes.clone();
+    forward_star_tetrix(&mut planes, w, h);
+    assert_ne!(planes, want);
+    inverse_star_tetrix(&mut planes, w, h);
+    assert_eq!(planes, want);
+  }
+
+  #[test]
+  fn each_component_lands_on_its_own_site() {
+    // A chroma impulse should map to its own Bayer plane in `(R, G1, G2, B)`.
+    let (w, h) = (6, 6);
+    let header = nikon_header(w as u16, h as u16);
+    let at = 2 * w + 2;
+    let flat = decompand(0, &CURVE);
+    for (coded, bayer) in [(1usize, 0usize), (3, 3)] {
+      let mut planes = vec![vec![0; w * h]; 4];
+      planes[coded][at] = 16000;
+      let out = transform(planes, &header).expect("transform runs");
+      assert!(out[bayer][at] > flat + 2000, "coded plane {} did not reach plane {}", coded, bayer);
+      let other = 3 - bayer;
+      assert!(
+        out[other].iter().all(|&v| v.abs_diff(flat) < 400),
+        "coded plane {} leaked into plane {}",
+        coded,
+        other
+      );
     }
   }
 
@@ -309,41 +362,9 @@ mod tests {
     let mut header12 = nikon_header(4, 4);
     header12.components[2].bit_depth = 12;
     assert!(transform(vec![vec![0; 16]; 4], &header12).is_err(), "mixed depths must fail");
-  }
-
-  // Whole-pipeline comparison against the patched SVT-JPEG-XS decoder:
-  // entropy -> IDWT -> inverse MCT -> decompanding, against its final planes.
-  // See [`super::super::reference`] for how the tests find the data.
-  // Regenerate with:
-  //
-  //   python3 tools/nefhe.py samples/same-scene/NZ6_3368.NEF \
-  //       --extract he_star.jxs
-  //   env NIKON_TOLERANT=1 NIKON_PORDER=1 NIKON_SPLIT=6 NIKON_FIRSTPREC=0 \
-  //       NIKON_CORDER=0123 NIKON_WGT=2 \
-  //     SvtJpegxsDecApp -i he_star.jxs -o ref_final.planes -v 0
-  //
-  // ref_final.planes is 4 planes (R, G1, G2, B) of 3032x2020 u16le --
-  // 48997120 bytes exactly. Anything else is a truncated write and fails the
-  // test rather than skipping it.
-  #[test]
-  fn matches_the_c_reference_planes() {
-    let Some(dir) = reference::dir("matches_the_c_reference_planes") else {
-      return;
-    };
-    let stream = reference::read(&dir, "he_star.jxs");
-    let want_planes = reference::read(&dir, "ref_final.planes");
-
-    let (header, planes) = super::super::decode_planes(&stream).expect("stream decodes");
-    let (w, h) = (header.plane_width(), header.plane_height());
-    assert_eq!((w, h), (3032, 2020));
-    assert_eq!(want_planes.len(), 4 * w * h * 2, "ref_final.planes is truncated or misshapen");
-
-    for (ci, (plane, want)) in planes.iter().zip(want_planes.chunks_exact(w * h * 2)).enumerate() {
-      for (i, (&g, e)) in plane.iter().zip(want.chunks_exact(2)).enumerate() {
-        let e = u16::from_le_bytes([e[0], e[1]]);
-        assert_eq!(g, e, "plane {} diverges at x={} y={}", ci, i % w, i / w);
-      }
-    }
+    let mut header20 = nikon_header(4, 4);
+    header20.bw = 20;
+    assert!(transform(vec![vec![0; 16]; 4], &header20).is_err(), "unsupported Bw must fail");
   }
 
   #[test]
@@ -352,7 +373,7 @@ mod tests {
       return;
     };
     let stream = reference::read(&dir, "he_star.jxs");
-    let (mosaic, width, height) = super::super::decode(&stream).expect("stream decodes");
+    let (mosaic, width, height) = super::super::decode(&stream, 6064, 4040).expect("stream decodes");
     assert_eq!((width, height), (6064, 4040));
     assert_eq!(mosaic.len(), width * height);
     // The mosaic is the interleave of the plane decode: spot-check the four

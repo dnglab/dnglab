@@ -707,7 +707,7 @@ impl<'a> NefDecoder<'a> {
     if dummy {
       return Ok(PixU16::new_uninit(width, height));
     }
-    let (mosaic, w, h) = jpegxs::decode(src)?;
+    let (mosaic, w, h) = jpegxs::decode(src, width, height)?;
     if (w, h) != (width, height) {
       return Err(decoder_error!(
         "NEF: JPEG XS decoded a {}x{} mosaic but the IFD says {}x{}",

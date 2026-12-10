@@ -384,9 +384,14 @@ fn decode_data_line(r: &mut BitReader<'_>, gclis: &[u8], gtli: u8, fs: u8, out: 
           *sign = ((s >> (3 - j)) & 1) << 15;
         }
       }
-      // A corrupt stream can carry a GCLI above the largest plane count we
-      // can represent, so cap the read the way the reference decoder does.
-      let planes = (gcli - gtli).min(TRUNCATION_MAX);
+      // Magnitudes are 15 bits wide; reject any GCLI above TRUNCATION_MAX.
+      if gcli > TRUNCATION_MAX {
+        return Err(RawlerError::decoder_failed(format!(
+          "JPEG XS: GCLI {} exceeds maximum {}",
+          gcli, TRUNCATION_MAX
+        )));
+      }
+      let planes = gcli - gtli;
       let mut acc = [0u32; 4];
       for _ in 0..planes {
         let v = r.nibble()? as u32;
@@ -423,6 +428,22 @@ mod tests {
     if v & SIGN_BIT != 0 { -magnitude } else { magnitude }
   }
   use super::*;
+
+  #[test]
+  fn rejects_gcli_above_truncation_max() {
+    // GCLI > TRUNCATION_MAX (e.g. 32) must be rejected so the dequantiser
+    // never sees an invalid shift width.
+    let bits = [0xffu8; 64];
+    let mut r = BitReader::at(&bits, 0);
+    let mut out = [0u16; 4];
+    let err = decode_data_line(&mut r, &[32], 1, 1, &mut out).expect_err("rejected").to_string();
+    assert!(err.contains("GCLI 32 exceeds maximum 15"), "{}", err);
+
+    // TRUNCATION_MAX (15) is the largest valid GCLI.
+    let mut r = BitReader::at(&bits, 0);
+    assert!(decode_data_line(&mut r, &[15], 0, 1, &mut out).is_ok());
+    assert_eq!(out, [0x7fff; 4]);
+  }
 
   /// Bytes 155..2428 of the codestream of a Nikon Z6III HE* file
   /// (`NZ6_3368.NEF`): the 12-byte header of precinct 0 followed by its first

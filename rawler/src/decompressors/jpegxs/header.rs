@@ -5,14 +5,16 @@
 //!
 //! The codestream is ISO/IEC 21122 with three vendor deviations:
 //!
-//! * `CAP` holds a 32-byte vendor payload instead of a capabilities bitmap.
+//! * `CAP` holds a 32-byte vendor payload instead of a capabilities bitmap:
+//!   the intoPIX signature followed by vendor capability bits ([`CAPABILITIES`]).
 //! * `PIH` is 39 bytes instead of 26. The first 24 payload bytes are the
-//!   standard fields; the rest is vendor data of unknown meaning.
+//!   standard fields; the remaining 13 bytes are a vendor bitfield carrying
+//!   flags and the transfer curve parameters (see [`Curve`]).
 //! * `CDT` uses three bytes per component instead of two, the third holding
 //!   that component's own wavelet decomposition.
 //!
-//! Only the third one matters. It lets a component other than the last skip
-//! the wavelet, which plain JPEG XS cannot express.
+//! The `CDT` extension lets a component other than the last skip the wavelet,
+//! which standard JPEG XS cannot express. The `PIH` extension replaces `NLT`.
 
 use crate::RawlerError;
 use crate::Result;
@@ -58,6 +60,99 @@ impl Component {
   }
 }
 
+/// Expected `CAP` prefix: intoPIX signature plus the capability flags set by
+/// Nikon HE/HE* cameras:
+/// - `0xef`: Bayer 5/3 wavelet, transfer curve, custom progression orders,
+///   band gains, slice-start vertical prediction, raw-GCLI packet flag, and
+///   long packet headers (interframe bit clear).
+/// - `0xc0`: per-component decomposition and Bayer colour transform.
+///
+/// These flags control the layout of the `PIH` vendor payload, so other
+/// combinations are rejected.
+const CAPABILITIES: &[u8; 18] = b"CONTACT_INTOPIX_\xef\xc0";
+
+/// Output transfer curve parameters parsed from the 13-byte `PIH` vendor
+/// bitfield (MSB-first, matching LibRaw's `nikonhe.cpp` and ticoraw's
+/// `docs/FORMAT.md`):
+///
+/// ```text
+/// 2  long packet headers      2  no raw-mode GCLI     1  band gains
+/// 4  curve enabled            4  curve type
+/// 8  raw bit depth            8  coded bit depth
+/// 13 black offset (coded-depth units)
+/// 2  offset mode              18 linear-mode gain (unused)
+/// 18 gain (Q16)               16 knee
+/// 1  tweak flag   4 padding   3 profile flags
+/// ```
+///
+/// The leading fields are present because [`CAPABILITIES`] enables them.
+/// `tweak == 0` indicates coded samples are `Bw - 2` bits wide; the three
+/// profile flags mirror the Bayer wavelet, Bayer colour transform, and
+/// per-component decomposition capabilities.
+///
+/// Nikon HE/HE* cameras use `enabled = 1`, `type = 1`, `offset_mode = 1`
+/// (curve inversion), 14-bit raw from 16-bit coded samples. Other
+/// configurations are rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Curve {
+  /// Output black level in quarter-DN units (16-bit coded depth, low 2 bits cleared).
+  pub offset: i64,
+  /// Gain above the knee, as a Q16 fixed-point value.
+  pub gain: i64,
+  /// Junction of the two quadratics in the unsigned 16-bit coded domain.
+  pub knee: i64,
+}
+
+impl Curve {
+  /// Raw output and coded sample bit depths supported by this curve.
+  pub const RAW_DEPTH: u8 = 14;
+  pub const CODED_DEPTH: u8 = 16;
+
+  fn parse(vendor: &[u8]) -> Result<Self> {
+    if vendor.len() < 13 {
+      return Err(RawlerError::decoder_failed(format!(
+        "JPEG XS: PIH vendor payload is {} bytes, need at least 13",
+        vendor.len()
+      )));
+    }
+    let mut bits = vendor.iter().take(13).fold(0u128, |acc, &b| acc << 8 | b as u128) << 24;
+    let mut take = |n: u32| {
+      let v = (bits >> (128 - n)) as i64;
+      bits <<= n;
+      v
+    };
+    let long_headers = take(2);
+    let _no_raw_gcli = take(2);
+    let _band_gains = take(1);
+    let enabled = take(4);
+    let kind = take(4);
+    let raw_depth = take(8);
+    let coded_depth = take(8);
+    // Truncate to raw-depth granularity (clear the low 2 bits), matching LibRaw.
+    let offset = take(13) & !3;
+    let offset_mode = take(2);
+    let _linear_gain = take(18);
+    let gain = take(18);
+    let knee = take(16);
+    let tweak = take(1);
+    let _padding = take(4);
+    let profile = take(3);
+    if (long_headers & 1) == 0 || tweak != 0 || profile != 0b111 {
+      return Err(RawlerError::decoder_failed(format!(
+        "JPEG XS: unsupported vendor profile (long_headers {}, tweak {}, profile {:03b})",
+        long_headers, tweak, profile
+      )));
+    }
+    if (enabled, kind, offset_mode) != (1, 1, 1) || raw_depth != Self::RAW_DEPTH as i64 || coded_depth != Self::CODED_DEPTH as i64 {
+      return Err(RawlerError::decoder_failed(format!(
+        "JPEG XS: unsupported transfer curve (enabled {}, type {}, offset mode {}, {} bits from {})",
+        enabled, kind, offset_mode, raw_depth, coded_depth
+      )));
+    }
+    Ok(Self { offset, gain, knee })
+  }
+}
+
 /// The picture header, plus the component and weights tables.
 #[derive(Debug, Clone)]
 pub struct Header {
@@ -79,6 +174,8 @@ pub struct Header {
   pub bw: u8,
   pub fq: u8,
   pub br: u8,
+  /// Slice coding mode (`Fslc`); 0 in Nikon HE/HE* streams.
+  pub fslc: u8,
   /// Progression order of bands within a precinct. Nikon uses 1.
   pub ppoc: u8,
   /// Colour transform. Nikon declares 0, but the components really are
@@ -100,6 +197,8 @@ pub struct Header {
   pub weights: Vec<(u8, u8)>,
   /// Offset of the first slice header within the codestream.
   pub first_slice: usize,
+  /// Transfer curve parsed from the `PIH` vendor payload.
+  pub curve: Curve,
 }
 
 impl Header {
@@ -174,6 +273,13 @@ impl<'a> Reader<'a> {
     Ok(v)
   }
 
+  fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
+    self.need(n)?;
+    let v = &self.buf[self.pos..self.pos + n];
+    self.pos += n;
+    Ok(v)
+  }
+
   fn skip(&mut self, n: usize) -> Result<()> {
     self.need(n)?;
     self.pos += n;
@@ -189,6 +295,7 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
   }
 
   let mut pih: Option<Header> = None;
+  let mut capable = false;
   let mut ncomp = 0usize;
   let mut components: Vec<Component> = Vec::new();
   let mut weights: Vec<(u8, u8)> = Vec::new();
@@ -228,10 +335,24 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
     let body_start = r.pos;
 
     match code {
-      // Vendor payload, no fields we need.
-      marker::CAP => r.skip(body)?,
+      marker::CAP => {
+        if capable {
+          return Err(RawlerError::decoder_failed("JPEG XS: duplicate CAP marker"));
+        }
+        let payload = r.bytes(body)?;
+        if !payload.starts_with(CAPABILITIES) || payload[CAPABILITIES.len()..].iter().any(|&b| b != 0) {
+          return Err(RawlerError::decoder_failed("JPEG XS: unsupported CAP capabilities"));
+        }
+        capable = true;
+      }
 
       marker::PIH => {
+        if pih.is_some() {
+          return Err(RawlerError::decoder_failed("JPEG XS: duplicate PIH marker"));
+        }
+        if !capable {
+          return Err(RawlerError::decoder_failed("JPEG XS: PIH before CAP"));
+        }
         if len < PIH_STANDARD_LEN {
           return Err(RawlerError::decoder_failed(format!("JPEG XS: PIH length {} below the standard 26", len)));
         }
@@ -251,7 +372,7 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
         let decomp = r.u8()?;
         let tail = r.u8()?;
         // Anything past the standard 26 bytes is vendor data.
-        r.skip(body_start + body - r.pos)?;
+        let curve = Curve::parse(r.bytes(body_start + body - r.pos)?)?;
 
         if slice_height == 0 {
           return Err(RawlerError::decoder_failed("JPEG XS: slice height is zero"));
@@ -277,6 +398,7 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
           bw,
           fq: fq_br >> 4,
           br: fq_br & 0x0f,
+          fslc: flags >> 7,
           ppoc: (flags >> 4) & 0x07,
           cpih: flags & 0x0f,
           nlx: decomp >> 4,
@@ -289,6 +411,7 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
           components: Vec::new(),
           weights: Vec::new(),
           first_slice: 0,
+          curve,
         });
       }
 
@@ -296,6 +419,9 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
         // Three bytes per component in Nikon streams, two in stock JPEG XS,
         // where every component takes the frame-wide decomposition instead.
         let frame = pih.as_ref().ok_or_else(|| RawlerError::decoder_failed("JPEG XS: CDT before PIH"))?;
+        if !components.is_empty() {
+          return Err(RawlerError::decoder_failed("JPEG XS: duplicate CDT marker"));
+        }
         // The PIH branch above rejected a zero component count.
         let stride = body / ncomp;
         if stride * ncomp != body || !(2..=3).contains(&stride) {
@@ -326,6 +452,9 @@ pub fn parse(buf: &[u8]) -> Result<Header> {
       marker::WGT => {
         if !body.is_multiple_of(2) {
           return Err(RawlerError::decoder_failed(format!("JPEG XS: WGT body {} is odd", body)));
+        }
+        if !weights.is_empty() {
+          return Err(RawlerError::decoder_failed("JPEG XS: duplicate WGT marker"));
         }
         for _ in 0..body / 2 {
           let gain = r.u8()?;
@@ -391,6 +520,69 @@ mod tests {
     assert_eq!((h.qpih, h.fs, h.rm, h.lh, h.rl), (1, 1, 0, 0, 0));
     assert_eq!((h.precinct_width, h.slice_height), (0, 16));
     assert_eq!(h.first_slice, 149);
+  }
+
+  #[test]
+  fn parses_transfer_curve() {
+    let h = parse(&SAMPLE).expect("header parses");
+    assert_eq!(
+      h.curve,
+      Curve {
+        offset: 4032,
+        gain: 84429,
+        knee: 16255
+      }
+    );
+  }
+
+  #[test]
+  fn rejects_unsupported_curve() {
+    // Vendor bytes are SAMPLE[66..79]; curve type is in bits 9..13 (0x5088 -> 0x5090 = type 2).
+    assert_eq!(SAMPLE[66..68], [0x50, 0x88]);
+    let mut other = SAMPLE;
+    other[67] = 0x90;
+    let err = parse(&other).expect_err("unknown curve type").to_string();
+    assert!(err.contains("type 2, offset mode 1, 14 bits from 16"), "{}", err);
+
+    // Standard 26-byte PIH has no vendor payload.
+    let mut short = SAMPLE[..66].to_vec();
+    short[41] = 26;
+    short.extend_from_slice(&SAMPLE[79..]);
+    let err = parse(&short).expect_err("missing vendor bytes").to_string();
+    assert!(err.contains("0 bytes"), "{}", err);
+
+    // Cleared long_headers bit (bits 0..2 of SAMPLE[66]).
+    let mut no_long_hdr = SAMPLE;
+    no_long_hdr[66] = 0x10;
+    let err = parse(&no_long_hdr).expect_err("long_headers cleared").to_string();
+    assert!(err.contains("long_headers 0"), "{}", err);
+
+    // Cleared profile flag (low 3 bits of SAMPLE[78]).
+    let mut flags = SAMPLE;
+    flags[78] = 0x05;
+    let err = parse(&flags).expect_err("cleared profile flag").to_string();
+    assert!(err.contains("profile 101"), "{}", err);
+  }
+
+  #[test]
+  fn rejects_unsupported_capabilities() {
+    // SAMPLE[22..24] hold the capability bits (0xef, 0xc0); bit 4 of byte 22 is interframe.
+    assert_eq!(SAMPLE[22..24], [0xef, 0xc0]);
+    let mut interframe = SAMPLE;
+    interframe[22] = 0xff;
+    assert!(parse(&interframe).is_err());
+
+    // Missing CAP marker.
+    let mut bare = SAMPLE[..2].to_vec();
+    bare.extend_from_slice(&SAMPLE[38..]);
+    let err = parse(&bare).expect_err("missing CAP").to_string();
+    assert!(err.contains("PIH before CAP"), "{}", err);
+
+    // Duplicate CAP marker.
+    let mut dup = SAMPLE[..38].to_vec();
+    dup.extend_from_slice(&SAMPLE[2..]);
+    let err = parse(&dup).expect_err("duplicate CAP").to_string();
+    assert!(err.contains("duplicate CAP"), "{}", err);
   }
 
   #[test]
