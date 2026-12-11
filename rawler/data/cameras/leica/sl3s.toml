@@ -1,0 +1,7 @@
+make = "LEICA CAMERA AG"
+model = "LEICA SL3-S"
+clean_make = "Leica"
+clean_model = "SL3-S"
+
+[[cameras.modes]]
+mode = "dng"
