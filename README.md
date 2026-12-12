@@ -1,34 +1,43 @@
 # DNGLab - A camera RAW to DNG file format converter
 
-[![CI](https://github.com/dnglab/dnglab/actions/workflows/ci.yaml/badge.svg)](https://github.com/dnglab/dnglab/actions/workflows/ci.yaml)
-[![Matrix](https://img.shields.io/matrix/dnglab:matrix.org?server_fqdn=matrix.org)](https://app.element.io/#/room/#dnglab:matrix.org)
+[![CI][ci-badge]][ci]
+[![Matrix][matrix]][element]
+
+[ci-badge]: https://github.com/dnglab/dnglab/actions/workflows/ci.yaml/badge.svg
+[ci]: https://github.com/dnglab/dnglab/actions/workflows/ci.yaml
+[matrix]: https://img.shields.io/matrix/dnglab:matrix.org?server_fqdn=matrix.org
+[element]: https://app.element.io/#/room/#dnglab:matrix.org
 
 Command line tool to convert camera RAW files to Digital Negative Format (DNG).
 
 
- It is currently in alpha state, so don't expect a polished and bugfree application.
- Please report bugs in our [issue tracker](https://github.com/dnglab/dnglab/issues).
+ It is currently in alpha state, so don't expect a polished and bugfree
+ application. Please report bugs in our
+ [issue tracker](https://github.com/dnglab/dnglab/issues).
 
- Rawler crate is now published to crates.io, but please notice that the API is not yet stable
- and thus rawler is not following SemVer.
+ Rawler crate is now published to crates.io, but please notice that the API is
+ not yet stable and thus rawler is not following SemVer.
 
 
 ## Installation
 
-There are pre-built binary packages for each release which can be downloaded from
-the asset section under [latest release](https://github.com/dnglab/dnglab/releases/latest).
-The **.deb** packages are for Debian based systems (amd64 and arm64), which can be installed
-with `dpkg -i dnglab_x.x.x_amd64.deb`. For non-Debian systems, you can use the single-binary file,
-for example `./dnglab_linux_x64 convert IMG_1234.CR2 IMG_1234.dng`.
+There are pre-built binary packages for each release which can be downloaded
+from the asset section under
+[latest release](https://github.com/dnglab/dnglab/releases/latest). The **.deb**
+packages are for Debian based systems (amd64 and arm64), which can be installed
+with `dpkg -i dnglab_x.x.x_amd64.deb`. For non-Debian systems, you can use the
+single-binary file, for example
+`./dnglab_linux_x64 convert IMG_1234.CR2 IMG_1234.dng`.
 
-Windows is not officially supported, but the release assets contains a **dnglab-win-x64_vx.x.x.zip**
-file with pre-built Windows binary. Please be aware that this build is untested.
+Windows is not officially supported, but the release assets contains a
+**dnglab-win-x64_vx.x.x.zip** file with pre-built Windows binary. Please be
+aware that this build is untested.
 
 ### Shell completions
 
-The **.deb** packages install the man pages and the completions for bash, zsh and fish.
-For the other builds, `dnglab completions <shell>` prints the completion script for
-bash, elvish, fish, powershell or zsh, for example:
+The **.deb** packages install the man pages and the completions for bash, zsh
+and fish. For the other builds, `dnglab completions <shell>` prints the
+completion script for bash, elvish, fish, powershell or zsh, for example:
 
 ````
 dnglab completions bash > ~/.local/share/bash-completion/completions/dnglab
@@ -37,19 +46,24 @@ dnglab completions fish > ~/.config/fish/completions/dnglab.fish
 
 ### JPEG XL compression
 
-JPEG XL compression (`-c jxl` or the profile `builtin_jxl`) requires libjxl 0.11 or later,
-which is loaded at runtime. Without it, all other features work as usual.
+JPEG XL compression (`-c jxl` or the profile `builtin_jxl`) requires libjxl 0.11
+or later, which is loaded at runtime. Without it, all other features work as
+usual.
 
- * Linux: install the libjxl package of your distribution, e.g. `libjxl0.11` on Debian 13 (trixie).
+ * Linux: install the libjxl package of your distribution, e.g. `libjxl0.11` on
+   Debian 13 (trixie).
  * macOS: install `jpeg-xl` with Homebrew.
- * Windows: place `jxl.dll` and the DLLs it depends on next to `dnglab.exe` or in a directory of `PATH`.
+ * Windows: place `jxl.dll` and the DLLs it depends on next to `dnglab.exe` or
+   in a directory of `PATH`.
 
-To use a specific library file, set the environment variable `RAWLER_LIBJXL` to its path.
+To use a specific library file, set the environment variable `RAWLER_LIBJXL` to
+its path.
 
 ## Build from source
-Dnglab is written in Rust, so you can compile it by your own on your target machine.
-You need the Rust toolchain installed on your machine, see https://rustup.rs/ for that.
-Once the toolchain is installed, you can simply compile Dnglab with:
+Dnglab is written in Rust, so you can compile it by your own on your target
+machine. You need the Rust toolchain installed on your machine, see
+https://rustup.rs/ for that. Once the toolchain is installed, you can simply
+compile Dnglab with:
 
 ````
 git clone https://github.com/dnglab/dnglab.git
@@ -73,7 +87,8 @@ The dnglab binary is found at `./target/release/dnglab`.
 
 ## Supported cameras and file formats
 
-For a list of supported cameras please see [SUPPORTED_CAMERAS.md](SUPPORTED_CAMERAS.md).
+For a list of supported cameras please see
+[SUPPORTED_CAMERAS.md](SUPPORTED_CAMERAS.md).
 
 ### Supported raw file formats
 
@@ -109,8 +124,10 @@ For a list of supported cameras please see [SUPPORTED_CAMERAS.md](SUPPORTED_CAME
 ### Supported DNG features
 
  * DNG lossless compression (LJPEG-92)
- * DNG lossy compression (JPEG, DNG 1.4), the raw data is demosaiced and stored as 8 bit
- * DNG JPEG XL compression (DNG 1.7.1), lossless or lossy, for CFA and demosaiced data
+ * DNG lossy compression (JPEG, DNG 1.4), the raw data is demosaiced and stored
+   as 8 bit
+ * DNG JPEG XL compression (DNG 1.7.1), lossless or lossy, for CFA and
+   demosaiced data
 
 ## Command line help
 
@@ -432,17 +449,31 @@ Options:
 ````
 
 ## Contributing
-Please read the [contribution guidelines](CONTRIBUTING.md) before you open a pull request. To contribute raw samples, see [CONTRIBUTE_SAMPLES.md](CONTRIBUTE_SAMPLES.md).
+Please read the [contribution guidelines](CONTRIBUTING.md) before you open a
+pull request. To contribute raw samples, see
+[CONTRIBUTE_SAMPLES.md](CONTRIBUTE_SAMPLES.md).
 
 ## A note about processing of untrusted files
-This project receives no support from camera manufacturers. Most of the development effort goes into understanding compression algorithms and file formats — largely through debugging.
-Avoiding panics is generally good practice (e.g. using `x.saturating_sub(y)` instead of `x - y`). But a panic on `x - y` points directly at a misunderstanding of the algorithm (or a corrupt file), whereas the saturating variant silently hides it — so the panicking version is often far more useful. Because maintainable, debuggable code takes priority over panic-freedom here, PRs whose only purpose is to keep a fuzzer happy are unlikely to be merged.
-If you need to process untrusted files in an environment that could be harmed by malformed input, or where panics/aborts are unacceptable, we recommend **not** using dnglab/rawler at all. Instead, ask your camera vendor for support, official libraries and documentation.
+This project receives no support from camera manufacturers. Most of the
+development effort goes into understanding compression algorithms and file
+formats — largely through debugging. Avoiding panics is generally good practice
+(e.g. using `x.saturating_sub(y)` instead of `x - y`). But a panic on `x - y`
+points directly at a misunderstanding of the algorithm (or a corrupt file),
+whereas the saturating variant silently hides it — so the panicking version is
+often far more useful. Because maintainable, debuggable code takes priority over
+panic-freedom here, PRs whose only purpose is to keep a fuzzer happy are
+unlikely to be merged. If you need to process untrusted files in an environment
+that could be harmed by malformed input, or where panics/aborts are
+unacceptable, we recommend **not** using dnglab/rawler at all. Instead, ask your
+camera vendor for support, official libraries and documentation.
 
 ## FAQ
 
 ### Why a DNG tool if there is already something from Adobe?
-The DNG converter from Adobe is free (at cost), but not free in terms of free software. Nobody can add or fix camera support except of Adobe. And it has no support for Linux. That's why I've started writing my own little DNG swiss army knife.
+The DNG converter from Adobe is free (at cost), but not free in terms of free
+software. Nobody can add or fix camera support except of Adobe. And it has no
+support for Linux. That's why I've started writing my own little DNG swiss army
+knife.
 
 ### Why should I use DNG instead of RAW?
 Never ask. If you need DNG you will know.
@@ -455,22 +486,43 @@ Well, depends on developer resources.
 Yes, DNGLab should get a GUI in near future.
 
 ### How can I donate to this project?
-I don't have any sponsoring or donation account like Patreon or Paypal.
-If you want to surprise me, please have a look at my [Amazon wish list](https://www.amazon.de/hz/wishlist/ls/DJ87KTFQUK8D?ref_=wl_share).
+I don't have any sponsoring or donation account like Patreon or Paypal. If you
+want to surprise me, please have a look at my [Amazon wish
+list](https://www.amazon.de/hz/wishlist/ls/DJ87KTFQUK8D?ref_=wl_share).
 
 
 ## License and legal considerations
-dnglab and rawler are open-source software under the [GNU Lesser General Public License version 2.1](LICENSE) (LGPL-2.1). The project is private and non-commercial: no company stands behind it, nothing is sold and it has no income. Everyone works on it in their spare time. "Non-commercial" describes how the project is run. It does not restrict the license: what you may do with the code is defined by the LGPL alone.
+dnglab and rawler are open-source software under the
+[GNU Lesser General Public License version 2.1](LICENSE) (LGPL-2.1). The project
+is private and non-commercial: no company stands behind it, nothing is sold and
+it has no income. Everyone works on it in their spare time. "Non-commercial"
+describes how the project is run. It does not restrict the license: what you may
+do with the code is defined by the LGPL alone.
 
-dnglab is not affiliated with or endorsed by any camera manufacturer. Camera and brand names are trademarks of their owners.
+dnglab is not affiliated with or endorsed by any camera manufacturer. Camera and
+brand names are trademarks of their owners.
 
 ### Patents
-Camera manufacturers don't publish their raw formats, and the project gets no help from them. Decoders are written by analyzing sample files, from the little public documentation there is and with knowledge shared by other open-source projects (see [Credits](#credits)). Patents are never a source: the code of dnglab and rawler is not based on patents. Contributors confirm this for each pull request (see the [contribution guidelines](CONTRIBUTING.md)).
+Camera manufacturers don't publish their raw formats, and the project gets no
+help from them. Decoders are written by analyzing sample files, from the little
+public documentation there is and with knowledge shared by other open-source
+projects (see [Credits](#credits)). Patents are never a source: the code of
+dnglab and rawler is not based on patents. Contributors confirm this for each
+pull request (see the [contribution guidelines](CONTRIBUTING.md)).
 
-Raw files contain compression and image processing methods developed by camera manufacturers, and some of them may be covered by patents in some countries. We don't check our code against patents, so we can't say whether this affects any part of dnglab or rawler. If it matters for your use, for example because you ship dnglab or rawler in a product, you have to check it yourself. dnglab and rawler come without any warranty, as sections 15 and 16 of the LGPL state. Nothing in this section is legal advice.
+Raw files contain compression and image processing methods developed by camera
+manufacturers, and some of them may be covered by patents in some countries. We
+don't check our code against patents, so we can't say whether this affects any
+part of dnglab or rawler. If it matters for your use, for example because you
+ship dnglab or rawler in a product, you have to check it yourself. dnglab and
+rawler come without any warranty, as sections 15 and 16 of the LGPL state.
+Nothing in this section is legal advice.
 
 ### DNG
-dnglab and rawler read and write DNG files as described in the DNG specification. Adobe, the publisher of the specification, grants a royalty-free patent license to implementations that comply with it. That license requires this notice:
+dnglab and rawler read and write DNG files as described in the DNG
+specification. Adobe, the publisher of the specification, grants a royalty-free
+patent license to implementations that comply with it. That license requires
+this notice:
 
 **This product includes DNG technology under license by Adobe.**
 

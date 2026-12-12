@@ -10,10 +10,11 @@ It's a (c)rawler, just for raw file structures.
 
 ## Why another raw library?
 
- * There are libraries dealing with metadata (exiv2) and for pixels (rawspeed, libraw),
-   but not for both. Each library ships their own file structure parsers.
- * rawloader, which is basically the fundament of this library, is a pretty good library,
-   but lacks of support for metadata.
+ * There are libraries dealing with metadata (exiv2) and for pixels (rawspeed,
+   libraw), but not for both. Each library ships their own file structure
+   parsers.
+ * rawloader, which is basically the fundament of this library, is a pretty good
+   library, but lacks of support for metadata.
  * For fun.
 
 ## Examples and sample files
@@ -63,7 +64,9 @@ RAWDB_CACHE=/path/to/rawdb cargo test -p rawler --release --features rawdb-tests
 
 Rawler is licensed under the [GNU Lesser General Public License version
 2.1](https://github.com/dnglab/dnglab/blob/main/rawler/LICENSE) (LGPL-2.1).
-See [License and legal considerations](https://github.com/dnglab/dnglab#license-and-legal-considerations)
-in the dnglab README for patents and DNG.
+See [License and legal considerations][legal] in the dnglab README for patents
+and DNG.
+
+[legal]: https://github.com/dnglab/dnglab#license-and-legal-considerations
 
 **This product includes DNG technology under license by Adobe.**
