@@ -187,6 +187,7 @@ pub fn create_app() -> Command {
 
   command!()
     .about("DNGLab - A camera raw utility and DNG converter")
+    .after_help("This product includes DNG technology under license by Adobe.")
     .subcommand_required(true)
     .arg_required_else_help(true)
     .arg(

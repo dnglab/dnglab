@@ -472,6 +472,11 @@ Camera manufacturers don't publish their raw formats, and the project gets no he
 
 Raw files contain compression and image processing methods developed by camera manufacturers, and some of them may be covered by patents in some countries. Because we don't study patents, we can't say whether this affects any part of dnglab or rawler. If it matters for your use, for example because you ship dnglab or rawler in a product, you have to check it yourself. dnglab and rawler come without any warranty, as sections 15 and 16 of the LGPL state. Nothing in this section is legal advice.
 
+### DNG
+dnglab and rawler read and write DNG files as described in the DNG specification. Adobe, the publisher of the specification, grants a royalty-free patent license to implementations that comply with it. That license requires this notice:
+
+**This product includes DNG technology under license by Adobe.**
+
 
 ## Credits
 
