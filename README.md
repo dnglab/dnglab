@@ -431,16 +431,13 @@ Options:
 
 ````
 
-## Contribute samples
-Please see our guide: [CONTRIBUTE_SAMPLES.md](CONTRIBUTE_SAMPLES.md).
+## Contributing
+Please read the [contribution guidelines](CONTRIBUTING.md) before you open a pull request. To contribute raw samples, see [CONTRIBUTE_SAMPLES.md](CONTRIBUTE_SAMPLES.md).
 
 ## A note about processing of untrusted files
 This project receives no support from camera manufacturers. Most of the development effort goes into understanding compression algorithms and file formats — largely through debugging.
 Avoiding panics is generally good practice (e.g. using `x.saturating_sub(y)` instead of `x - y`). But a panic on `x - y` points directly at a misunderstanding of the algorithm (or a corrupt file), whereas the saturating variant silently hides it — so the panicking version is often far more useful. Because maintainable, debuggable code takes priority over panic-freedom here, PRs whose only purpose is to keep a fuzzer happy are unlikely to be merged.
 If you need to process untrusted files in an environment that could be harmed by malformed input, or where panics/aborts are unacceptable, we recommend **not** using dnglab/rawler at all. Instead, ask your camera vendor for support, official libraries and documentation.
-
-## A note on AI-assisted contributions
-This project accepts contributions made with the help of AI. However, your PR description must clearly communicate that you fully understand the change, can answer questions about it, and are prepared to maintain the code in the future. When in doubt, it's very likely that your PR will be closed without further response.
 
 ## FAQ
 
@@ -468,9 +465,9 @@ dnglab and rawler are open-source software under the [GNU Lesser General Public 
 dnglab is not affiliated with or endorsed by any camera manufacturer. Camera and brand names are trademarks of their owners.
 
 ### Patents
-Camera manufacturers don't publish their raw formats, and the project gets no help from them. Decoders are written by analyzing sample files, from the little public documentation there is and with knowledge shared by other open-source projects (see [Credits](#credits)). Patents are never a source: neither the maintainer nor any contributor has read a patent to implement an algorithm in dnglab or rawler.
+Camera manufacturers don't publish their raw formats, and the project gets no help from them. Decoders are written by analyzing sample files, from the little public documentation there is and with knowledge shared by other open-source projects (see [Credits](#credits)). Patents are never a source: the code of dnglab and rawler is not based on patents. Contributors confirm this for each pull request (see the [contribution guidelines](CONTRIBUTING.md)).
 
-Raw files contain compression and image processing methods developed by camera manufacturers, and some of them may be covered by patents in some countries. Because we don't study patents, we can't say whether this affects any part of dnglab or rawler. If it matters for your use, for example because you ship dnglab or rawler in a product, you have to check it yourself. dnglab and rawler come without any warranty, as sections 15 and 16 of the LGPL state. Nothing in this section is legal advice.
+Raw files contain compression and image processing methods developed by camera manufacturers, and some of them may be covered by patents in some countries. We don't check our code against patents, so we can't say whether this affects any part of dnglab or rawler. If it matters for your use, for example because you ship dnglab or rawler in a product, you have to check it yourself. dnglab and rawler come without any warranty, as sections 15 and 16 of the LGPL state. Nothing in this section is legal advice.
 
 ### DNG
 dnglab and rawler read and write DNG files as described in the DNG specification. Adobe, the publisher of the specification, grants a royalty-free patent license to implementations that comply with it. That license requires this notice:
