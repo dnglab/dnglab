@@ -2,6 +2,8 @@
 //! images. Given an image in a supported format and camera you will be able to get
 //! everything needed to process the image
 //!
+//! This product includes DNG technology under license by Adobe.
+//!
 //! # Example
 //! ```rust,no_run
 //! use std::env;

@@ -58,3 +58,12 @@ should point to a directory with enough space:
 ```sh
 RAWDB_CACHE=/path/to/rawdb cargo test -p rawler --release --features rawdb-tests
 ```
+
+## License
+
+Rawler is licensed under the [GNU Lesser General Public License version
+2.1](https://github.com/dnglab/dnglab/blob/main/rawler/LICENSE) (LGPL-2.1).
+See [License and legal considerations](https://github.com/dnglab/dnglab#license-and-legal-considerations)
+in the dnglab README for patents and DNG.
+
+**This product includes DNG technology under license by Adobe.**
