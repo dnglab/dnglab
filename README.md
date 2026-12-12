@@ -462,6 +462,17 @@ I don't have any sponsoring or donation account like Patreon or Paypal.
 If you want to surprise me, please have a look at my [Amazon wish list](https://www.amazon.de/hz/wishlist/ls/DJ87KTFQUK8D?ref_=wl_share).
 
 
+## License and legal considerations
+dnglab and rawler are open-source software under the [GNU Lesser General Public License version 2.1](LICENSE) (LGPL-2.1). The project is private and non-commercial: no company stands behind it, nothing is sold and it has no income. Everyone works on it in their spare time. "Non-commercial" describes how the project is run. It does not restrict the license: what you may do with the code is defined by the LGPL alone.
+
+dnglab is not affiliated with or endorsed by any camera manufacturer. Camera and brand names are trademarks of their owners.
+
+### Patents
+Camera manufacturers don't publish their raw formats, and the project gets no help from them. Decoders are written by analyzing sample files, from the little public documentation there is and with knowledge shared by other open-source projects (see [Credits](#credits)). Patents are never a source: neither the maintainer nor any contributor has read a patent to implement an algorithm in dnglab or rawler.
+
+Raw files contain compression and image processing methods developed by camera manufacturers, and some of them may be covered by patents in some countries. Because we don't study patents, we can't say whether this affects any part of dnglab or rawler. If it matters for your use, for example because you ship dnglab or rawler in a product, you have to check it yourself. dnglab and rawler come without any warranty, as sections 15 and 16 of the LGPL state. Nothing in this section is legal advice.
+
+
 ## Credits
 
 Special thanks goes to:
