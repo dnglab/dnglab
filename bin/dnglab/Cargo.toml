@@ -4,7 +4,7 @@ edition = "2024"
 name = "dnglab"
 version = "0.8.0"
 description = "Camera RAW to DNG file format converter"
-license = "LGPL-2.1"
+license = "LGPL-2.1-only"
 repository = "https://github.com/dnglab/dnglab"
 
 

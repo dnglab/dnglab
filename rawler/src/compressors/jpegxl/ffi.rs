@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Daniel Vogelbacher <daniel@chaospixel.com>
 
 //! Minimal C ABI of the libjxl encoder, mirrored from the libjxl 0.11 headers

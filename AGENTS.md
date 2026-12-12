@@ -29,7 +29,7 @@ code.
 
 ## File headers
 
-New source files start with `// SPDX-License-Identifier: LGPL-2.1` and
+New source files start with `// SPDX-License-Identifier: LGPL-2.1-only` and
 `// Copyright The dnglab Authors`. Don't add personal copyright lines and don't
 change existing ones.
 

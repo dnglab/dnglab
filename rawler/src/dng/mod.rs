@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2023 Daniel Vogelbacher <daniel@chaospixel.com>
 
 pub mod camera_profile_tags;

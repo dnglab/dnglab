@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Daniel Vogelbacher <daniel@chaospixel.com>
 
 //! Bad pixel lists in the format of dcraw (`.badpixels`, `dcraw -P`)

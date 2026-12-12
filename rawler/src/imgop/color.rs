@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Daniel Vogelbacher <daniel@chaospixel.com>
 
 //! Color processing steps on borrowed image data: the map of camera values

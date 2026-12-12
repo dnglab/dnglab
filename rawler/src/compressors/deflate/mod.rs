@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Jess Olmstead <jess@jessolmstead.com>
 
 //! Deflate compression of floating point strips for the DNG writer.

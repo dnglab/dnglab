@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Daniel Vogelbacher <daniel@chaospixel.com>
 
 //! Black levels of raw image data (DNG spec, chapter 5 "Mapping Raw Values to

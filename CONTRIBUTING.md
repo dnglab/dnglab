@@ -17,7 +17,7 @@ Start new source files with the license and the copyright of the dnglab
 authors:
 
 ```rust
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright The dnglab Authors
 ```
 

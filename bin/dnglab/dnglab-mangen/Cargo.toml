@@ -4,7 +4,7 @@ edition = "2024"
 name = "dnglab-mangen"
 version = "0.8.0"
 description = "Man page generator for dnglab, used for packaging"
-license = "LGPL-2.1"
+license = "LGPL-2.1-only"
 publish = false
 
 [dependencies]

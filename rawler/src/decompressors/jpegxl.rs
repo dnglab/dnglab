@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2025 Daniel Vogelbacher <daniel@chaospixel.com>
 
 //! JPEG-XL decompressor for DNG strips and tiles.

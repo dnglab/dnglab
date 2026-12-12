@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Nikolay Amiantov <ab@fmap.me>
 
 //! Tile geometry: which rows are stored in which chunks.

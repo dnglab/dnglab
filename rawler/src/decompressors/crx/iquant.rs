@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2021 Daniel Vogelbacher <daniel@chaospixel.com>
 
 // Original Crx decoder crx.cpp was written by Alexey Danilchenko for libraw.
