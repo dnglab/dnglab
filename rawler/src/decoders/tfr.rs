@@ -16,6 +16,7 @@ use crate::tags::{DngTag, ExifTag, TiffCommonTag};
 use crate::{RawImage, RawLoader, alloc_image_ok};
 use crate::{RawlerError, Result};
 
+use super::Camera;
 use super::WellKnownIFD;
 use super::image_bytes;
 use super::makernotes;
@@ -74,7 +75,7 @@ impl<'a> Decoder for TfrDecoder<'a> {
 
     let src = file.subview_until_eof(offset as u64)?;
 
-    let image = if camera.find_hint("uncompressed") {
+    let image = if is_uncompressed(raw, camera)? {
       decompress_16le(src, width, height, dummy).map_err(RawlerError::decoder_failed)?
     } else {
       self.decode_compressed(src, width, height, dummy)?
@@ -209,6 +210,19 @@ impl<'a> TfrDecoder<'a> {
   }
 }
 
+/// Whether the raw data is uncompressed 16-bit little-endian rather than
+/// lossless JPEG, by the Compression tag of the raw IFD: Phocus stores
+/// imported files (FFF) compressed, whatever the camera wrote. Files without
+/// the tag go by the camera's `uncompressed` hint.
+fn is_uncompressed(raw: &IFD, camera: &Camera) -> Result<bool> {
+  match raw.get_entry(TiffCommonTag::Compression).map(|tag| tag.force_usize(0)) {
+    Some(1) => Ok(true),
+    Some(7) => Ok(false),
+    Some(compression) => Err(decoder_error!("3FR: unsupported compression {}", compression)),
+    None => Ok(camera.find_hint("uncompressed")),
+  }
+}
+
 /// White balance from the AsShotNeutral `levels`, unknown for levels that
 /// are not positive
 fn as_shot_wb(levels: &Value) -> Result<[f32; 4]> {
@@ -225,7 +239,86 @@ fn as_shot_wb(levels: &Value) -> Result<[f32; 4]> {
 
 #[cfg(test)]
 mod tests {
+  use std::io::Cursor;
+
   use super::*;
+  use crate::RawImageData;
+  use crate::formats::tiff::writer::TiffWriter;
+  use crate::ljpeg92::LjpegCompressor;
+
+  type TestResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+  const WIDTH: usize = 16;
+  const HEIGHT: usize = 8;
+
+  /// Pixels that start far enough from the first prediction of 32768 to
+  /// leave out the difference of 32768, which `dng_bug` reads differently
+  fn pixels() -> Vec<u16> {
+    (0..WIDTH * HEIGHT).map(|i| (256 + i * 37 % 3840) as u16).collect()
+  }
+
+  fn uncompressed_data() -> Vec<u8> {
+    pixels().iter().flat_map(|p| p.to_le_bytes()).collect()
+  }
+
+  fn compressed_data() -> TestResult<Vec<u8>> {
+    Ok(LjpegCompressor::new(&pixels(), WIDTH, HEIGHT, 1, 16, 1, 0, 0)?.encode()?)
+  }
+
+  /// 3FR file of the camera `model` with the raw data `data`
+  fn tfr_file(model: &str, compression: Option<u16>, data: &[u8]) -> TestResult<Vec<u8>> {
+    let mut buf = Cursor::new(Vec::new());
+    let mut tiff = TiffWriter::new(&mut buf)?;
+    let offset = tiff.write_data(data)?;
+    let mut root = tiff.new_directory();
+    root.add_tag(TiffCommonTag::Make, "Hasselblad");
+    root.add_tag(TiffCommonTag::Model, model);
+    root.add_tag(TiffCommonTag::ImageWidth, WIDTH as u32);
+    root.add_tag(TiffCommonTag::ImageLength, HEIGHT as u32);
+    if let Some(compression) = compression {
+      root.add_tag(TiffCommonTag::Compression, compression);
+    }
+    root.add_tag(TiffCommonTag::StripOffsets, offset);
+    root.add_tag(TiffCommonTag::StripByteCounts, data.len() as u32);
+    root.add_tag(TiffCommonTag::WhiteLevel, 4095_u16);
+    let neutral = [Rational::new(1, 2), Rational::new(1, 1), Rational::new(1, 2)];
+    root.add_tag(TiffCommonTag::AsShotNeutral, &neutral[..]);
+    tiff.build(root)?;
+    Ok(buf.into_inner())
+  }
+
+  fn decode(file: &[u8]) -> Result<Vec<u16>> {
+    let source = RawSource::new_from_slice(file);
+    let decoder = crate::get_decoder(&source)?;
+    match decoder.raw_image(&source, &RawDecodeParams::default(), false)?.data {
+      RawImageData::Integer(data) => Ok(data),
+      RawImageData::Float(_) => Err(decoder_error!("float data")),
+    }
+  }
+
+  #[test]
+  fn compression_tag_over_the_camera_hint() -> TestResult<()> {
+    // The X2D 100C has the uncompressed hint, but Phocus stores its files
+    // compressed
+    let jpeg = compressed_data()?;
+    assert_eq!(decode(&tfr_file("X2D 100C", Some(7), &jpeg)?)?, pixels());
+    assert_eq!(decode(&tfr_file("X2D 100C", Some(1), &uncompressed_data())?)?, pixels());
+    let result = decode(&tfr_file("X2D 100C", Some(5), &uncompressed_data())?);
+    assert!(
+      matches!(&result, Err(RawlerError::DecoderFailed { message, .. }) if message.contains("compression 5")),
+      "{:?}",
+      result
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn camera_hint_without_compression_tag() -> TestResult<()> {
+    assert_eq!(decode(&tfr_file("X2D 100C", None, &uncompressed_data())?)?, pixels());
+    let jpeg = compressed_data()?;
+    assert_eq!(decode(&tfr_file("Hasselblad H6D-100cMS", None, &jpeg)?)?, pixels());
+    Ok(())
+  }
 
   #[test]
   fn wb_from_as_shot_neutral() -> Result<()> {
