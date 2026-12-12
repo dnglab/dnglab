@@ -27,3 +27,9 @@ LinearRaw data and previews in `rawler/src/dng/convert.rs`. Keep the order of
 the steps, the options table and the process-raw switches in it matching the
 code.
 
+## File headers
+
+New source files start with `// SPDX-License-Identifier: LGPL-2.1` and
+`// Copyright The dnglab Authors`. Don't add personal copyright lines and don't
+change existing ones.
+

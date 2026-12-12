@@ -12,6 +12,20 @@ is published under the same license. Only submit code that you wrote yourself,
 or code whose license allows its use under the LGPL-2.1. If you take code from
 another project, name the project and its license in the pull request.
 
+## File headers
+Start new source files with the license and the copyright of the dnglab
+authors:
+
+```rust
+// SPDX-License-Identifier: LGPL-2.1
+// Copyright The dnglab Authors
+```
+
+Don't add a copyright line with your name to a file header, also not when you
+change a file. The git history records who wrote what. Leave existing copyright
+lines as they are. If you take code from another project, keep its copyright
+lines and add the project to [AUTHORS](AUTHORS).
+
 ## Patents
 Your contribution must not be based on a patent: don't take an algorithm or its
 implementation from the description or the claims of a patent. When you confirm

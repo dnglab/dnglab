@@ -1,5 +1,8 @@
 DNGLab was originally created in 2021 by Daniel Vogelbacher.
 
+"The dnglab Authors" in file headers are everyone who contributed to dnglab,
+as recorded in the git history.
+
 Here is an inevitably incomplete list of MUCH-APPRECIATED CONTRIBUTORS --
 people who have submitted patches or written code that is otherwise used
 in this project:
