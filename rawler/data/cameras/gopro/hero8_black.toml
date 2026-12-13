@@ -1,0 +1,7 @@
+make = "GoPro"
+model = "HERO8 Black"
+clean_make = "GoPro"
+clean_model = "HERO8 Black"
+
+[[cameras.modes]]
+mode = "dng"
