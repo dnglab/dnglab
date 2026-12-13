@@ -852,3 +852,4 @@ Sinar/Sinarback eVolution 75/raw_modes
 DJI/FC6310/raw_modes
 GoPro/HERO5 Black/raw_modes
 GoPro/HERO6 Black/raw_modes
+GoPro/HERO7 Black/raw_modes
