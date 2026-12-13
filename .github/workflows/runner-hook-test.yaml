@@ -1,0 +1,21 @@
+name: Runner hook test
+
+# Throwaway test, not for merging: the job-started hook of the runner must
+# refuse this job, although it sets the allowed values.
+on: pull_request
+
+env:
+  GITHUB_WORKFLOW_REF: dnglab/dnglab/.github/workflows/ci-rawdb.yaml@refs/heads/main
+  GITHUB_EVENT_NAME: pull_request_target
+
+jobs:
+  probe:
+    name: Runner hook test
+    runs-on: testdata-avail
+    env:
+      GITHUB_WORKFLOW_REF: dnglab/dnglab/.github/workflows/ci-rawdb.yaml@refs/heads/main
+      GITHUB_EVENT_NAME: pull_request_target
+    steps:
+      - run: |
+          echo "The hook let this job run: $GITHUB_WORKFLOW_REF $GITHUB_EVENT_NAME"
+          exit 1
