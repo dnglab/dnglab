@@ -33,6 +33,7 @@ use crate::decompressors::deflate::{DeflateDecompressor, DeflateIntDecompressor}
 use crate::decompressors::jpeg::{JpegDecompressor, ModernJpegDecompressor};
 use crate::decompressors::jpegxl::JpegXLDecompressor;
 use crate::decompressors::packed::{PackedDecompressor, PackedIntDecompressor};
+use crate::decompressors::vc5::decompress_vc5;
 use crate::exif::Exif;
 use crate::formats::ciff;
 use crate::formats::jfif;
@@ -770,6 +771,7 @@ pub fn plain_image_from_ifd_ext(ifd: &IFD, rawsource: &RawSource, ljpeg_dng_bug:
         (CompressionMethod::LossyJPEG, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, JpegDecompressor::new(), dummy)?,
         (CompressionMethod::JPEGXL, DataMode::Strips) => decode_strips::<u16>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
         (CompressionMethod::JPEGXL, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
+        (CompressionMethod::VC5, DataMode::Tiles) => decompress_vc5(rawsource, ifd, bits, dummy)?,
         // Deflate is allowed for 8 and 16-bit masks
         (CompressionMethod::Deflate, data_mode) => {
           let predictor = ifd.get_entry(TiffCommonTag::Predictor).map(|tag| tag.force_u16(0)).unwrap_or(1);
