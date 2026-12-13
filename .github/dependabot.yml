@@ -3,7 +3,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/rawler"
     labels:
-      - "dependency"
+      - "type:dependencies"
     assignees:
       - "cytrinox"
     schedule:
@@ -11,7 +11,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/bin/dnglab"
     labels:
-      - "dependency"
+      - "type:dependencies"
     assignees:
       - "cytrinox"
     schedule:
@@ -19,7 +19,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/embedftp"
     labels:
-      - "dependency"
+      - "type:dependencies"
     assignees:
       - "cytrinox"
     schedule:

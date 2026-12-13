@@ -2,7 +2,7 @@
 name: Camera / RAW format support
 about: Request for camera support
 title: ''
-labels: camera-support
+labels: "support:camera"
 assignees: ''
 
 ---
