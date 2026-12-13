@@ -1,0 +1,94 @@
+---
+file:
+  fileSize: 13920706
+  fileName: HERO11 Black_16bit_5x4.GPR
+  digest: 227b88f675db12ce9490b731a316cc04
+data:
+  metadata:
+    rawParams:
+      rawWidth: 5568
+      rawHeight: 4872
+      bitDepth: 16
+      cropArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 5568
+          h: 4872
+      activeArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 5568
+          h: 4872
+      blacklevels:
+        levels:
+          - 3072/256
+          - 3072/256
+          - 3072/256
+          - 3072/256
+        cpp: 1
+        width: 2
+        height: 2
+      whitelevels:
+        - 4095
+      wbCoeffs:
+        - 1.9921867
+        - 1.0
+        - 1.816405
+        - ~
+    rawMetadata:
+      exif:
+        orientation: 1
+        copyright: ~
+        artist: ~
+        lens_spec: ~
+        exposure_time: 1/247
+        fnumber: 25/10
+        aperture_value: 250/100
+        brightness_value: ~
+        iso_speed_ratings: 263
+        iso_speed: ~
+        recommended_exposure_index: ~
+        sensitivity_type: ~
+        exposure_bias: 0/65536
+        date_time_original: "2024:02:25 13:39:30"
+        create_date: "2021:03:25 15:55:23"
+        modify_date: "2024:02:25 13:39:30"
+        exposure_program: 2
+        timezone_offset: ~
+        offset_time: ~
+        offset_time_original: ~
+        offset_time_digitized: ~
+        sub_sec_time: ~
+        sub_sec_time_original: ~
+        sub_sec_time_digitized: ~
+        shutter_speed_value: ~
+        max_aperture_value: 250/100
+        subject_distance: ~
+        metering_mode: 1
+        light_source: 1
+        flash: 32
+        focal_length: 271/100
+        image_number: ~
+        color_space: ~
+        flash_energy: ~
+        exposure_mode: 0
+        white_balance: 0
+        scene_capture_type: 1
+        subject_distance_range: ~
+        owner_name: ~
+        serial_number: ~
+        lens_serial_number: ~
+        lens_make: ~
+        lens_model: ~
+        gps: ~
+        user_comment: ~
+      model: HERO11 Black
+      make: GoPro
+      lens: ~
+      unique_image_id: ~
+      rating: ~
+
