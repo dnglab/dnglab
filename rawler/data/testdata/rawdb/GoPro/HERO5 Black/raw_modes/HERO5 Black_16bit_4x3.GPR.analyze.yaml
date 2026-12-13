@@ -1,0 +1,91 @@
+---
+file:
+  fileSize: 4579178
+  fileName: HERO5 Black_16bit_4x3.GPR
+  digest: cf95160c7979a0bc375837d11526c529
+data:
+  metadata:
+    rawParams:
+      rawWidth: 4000
+      rawHeight: 3000
+      bitDepth: 16
+      cropArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 4000
+          h: 3000
+      activeArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 4000
+          h: 3000
+      blacklevels:
+        levels:
+          - 0/256
+        cpp: 1
+        width: 1
+        height: 1
+      whitelevels:
+        - 16383
+      wbCoeffs:
+        - 1.551759
+        - 1.0
+        - 2.340331
+        - ~
+    rawMetadata:
+      exif:
+        orientation: 2
+        copyright: ~
+        artist: ~
+        lens_spec: ~
+        exposure_time: 8337/1000000
+        fnumber: 280/100
+        aperture_value: 297/100
+        brightness_value: ~
+        iso_speed_ratings: 185
+        iso_speed: ~
+        recommended_exposure_index: ~
+        sensitivity_type: ~
+        exposure_bias: 0/32
+        date_time_original: "2017:08:09 14:44:31"
+        create_date: ~
+        modify_date: "2017:08:09 14:44:31"
+        exposure_program: 2
+        timezone_offset: ~
+        offset_time: ~
+        offset_time_original: ~
+        offset_time_digitized: ~
+        sub_sec_time: ~
+        sub_sec_time_original: ~
+        sub_sec_time_digitized: ~
+        shutter_speed_value: ~
+        max_aperture_value: 297/100
+        subject_distance: ~
+        metering_mode: 0
+        light_source: 0
+        flash: 32
+        focal_length: 3/1
+        image_number: ~
+        color_space: ~
+        flash_energy: ~
+        exposure_mode: 0
+        white_balance: 0
+        scene_capture_type: 1
+        subject_distance_range: ~
+        owner_name: ~
+        serial_number: ~
+        lens_serial_number: ~
+        lens_make: ~
+        lens_model: ~
+        gps: ~
+        user_comment: ~
+      model: HERO5 Black
+      make: GoPro
+      lens: ~
+      unique_image_id: ~
+      rating: ~
+

@@ -850,3 +850,4 @@ Parrot/Anafi/raw_modes
 dnglab/dng-compression-variants/variants
 Sinar/Sinarback eVolution 75/raw_modes
 DJI/FC6310/raw_modes
+GoPro/HERO5 Black/raw_modes
