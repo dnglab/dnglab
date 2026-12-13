@@ -2,13 +2,13 @@ name: CI (rawdb)
 
 # Runs the rawdb tests of a pull request on the self-hosted runner, with the
 # rawdb sample cache and the RAWDB_API_KEY secret. They take 2-3 hours, so they
-# run only for pull requests with the `rawdb` label. Only maintainers can set
-# labels.
+# run only for pull requests with the `ci:rawdb` label. Only maintainers can
+# set labels.
 #
 # The ruleset of main requires the commit status `rawdb`, not the check of the
 # rawdb job. The gate job sets it for every pull request:
 #
-#   no `rawdb` label                      success "Not requested"
+#   no `ci:rawdb` label                   success "Not requested"
 #   label, event of a repository writer   pending, then success or failure
 #   label, push by someone else           pending "Waiting for approval"
 #
@@ -39,7 +39,7 @@ jobs:
     name: rawdb gate
     if: >-
       (github.event.action != 'labeled' && github.event.action != 'unlabeled')
-      || github.event.label.name == 'rawdb'
+      || github.event.label.name == 'ci:rawdb'
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: read
@@ -48,7 +48,7 @@ jobs:
     # `opened` and `labeled` at once. Each gate reads the labels as they are
     # when it runs. A gate skipped for another label gets a group of its own.
     concurrency:
-      group: rawdb-gate-${{ github.event.pull_request.number }}-${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'rawdb') && 'pr' || github.run_id }}
+      group: rawdb-gate-${{ github.event.pull_request.number }}-${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci:rawdb') && 'pr' || github.run_id }}
       cancel-in-progress: false
     outputs:
       run: ${{ steps.decide.outputs.run }}
@@ -65,7 +65,7 @@ jobs:
         run: |
           labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
           permission="not checked"
-          if ! grep -qxF rawdb <<<"$labels"; then
+          if ! grep -qxF ci:rawdb <<<"$labels"; then
             state=success desc="Not requested" run=false
           else
             # Bots and users without access give 404
@@ -191,8 +191,8 @@ jobs:
         run: |
           labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
           # Without the label, the status stays "Not requested"
-          if ! grep -qxF rawdb <<<"$labels"; then
-            echo "The rawdb label was removed, the status of $SHA stays" >> "$GITHUB_STEP_SUMMARY"
+          if ! grep -qxF ci:rawdb <<<"$labels"; then
+            echo "The ci:rawdb label was removed, the status of $SHA stays" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$RESULT" = success ]; then

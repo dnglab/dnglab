@@ -9,9 +9,9 @@ Steps write the output of examples to `$RUNNER_TEMP`, not into the checkout.
 
 ## rawdb tests of pull requests
 
-The rawdb tests run only for pull requests with the `rawdb` label. The workflow
-sets the commit status `rawdb` that the ruleset of `main` requires: success
-without the label, otherwise the result of the tests.
+The rawdb tests run only for pull requests with the `ci:rawdb` label. The
+workflow sets the commit status `rawdb` that the ruleset of `main` requires:
+success without the label, otherwise the result of the tests.
 
 A pull request that changes only camera definitions, rawdb snapshots and the
 generated rawdb test files runs only the rawdb tests of the samples it touches.
