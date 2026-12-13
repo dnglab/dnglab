@@ -428,7 +428,7 @@ impl<'a> DngDecoder<'a> {
   /// Check the NewRawImageDigest, or the RawImageDigest if there is none, of
   /// the raw image data of `image` with `dim` pixels of `cpp` samples. Returns
   /// whether it matches, or `None` if there is no digest tag or the digest
-  /// can't be computed.
+  /// can't be computed. A digest of all zeros counts as no digest.
   fn check_raw_image_digest(&self, file: &RawSource, raw: &IFD, image: &RawImage, dim: Dim2, cpp: usize) -> Option<bool> {
     let stored = |tag: DngTag| {
       self
@@ -437,6 +437,8 @@ impl<'a> DngDecoder<'a> {
         .get_entry(tag)
         .and_then(|entry| entry.value.get_data().ok())
         .and_then(|data| Digest::try_from(data).ok())
+        // GoPro writes a NewRawImageDigest of all zeros
+        .filter(|digest| digest.iter().any(|&b| b != 0))
         .map(|digest| (tag, digest))
     };
     let (tag, expected) = stored(DngTag::NewRawImageDigest).or_else(|| stored(DngTag::RawImageDigest))?;
