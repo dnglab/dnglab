@@ -1,0 +1,94 @@
+---
+file:
+  fileSize: 3622730
+  fileName: HERO6 Black_16bit_4x3.GPR
+  digest: 4114e95962307a8dc0c740b31346eadd
+data:
+  metadata:
+    rawParams:
+      rawWidth: 4000
+      rawHeight: 3000
+      bitDepth: 16
+      cropArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 4000
+          h: 3000
+      activeArea:
+        p:
+          x: 0
+          y: 0
+        d:
+          w: 4000
+          h: 3000
+      blacklevels:
+        levels:
+          - 0/256
+          - 0/256
+          - 0/256
+          - 0/256
+        cpp: 1
+        width: 2
+        height: 2
+      whitelevels:
+        - 16383
+      wbCoeffs:
+        - 1.8203133
+        - 1.0
+        - 1.753906
+        - ~
+    rawMetadata:
+      exif:
+        orientation: 2
+        copyright: ~
+        artist: ~
+        lens_spec: ~
+        exposure_time: 5/1
+        fnumber: 28/10
+        aperture_value: 297/100
+        brightness_value: ~
+        iso_speed_ratings: 99
+        iso_speed: ~
+        recommended_exposure_index: ~
+        sensitivity_type: ~
+        exposure_bias: 0/65536
+        date_time_original: "2018:04:17 21:53:11"
+        create_date: "2016:03:25 15:55:23"
+        modify_date: "2018:04:17 21:53:11"
+        exposure_program: 1
+        timezone_offset: ~
+        offset_time: ~
+        offset_time_original: ~
+        offset_time_digitized: ~
+        sub_sec_time: ~
+        sub_sec_time_original: ~
+        sub_sec_time_digitized: ~
+        shutter_speed_value: ~
+        max_aperture_value: 297/100
+        subject_distance: ~
+        metering_mode: 1
+        light_source: 0
+        flash: 32
+        focal_length: 3/1
+        image_number: ~
+        color_space: ~
+        flash_energy: ~
+        exposure_mode: 1
+        white_balance: 1
+        scene_capture_type: 3
+        subject_distance_range: ~
+        owner_name: ~
+        serial_number: ~
+        lens_serial_number: ~
+        lens_make: ~
+        lens_model: ~
+        gps: ~
+        user_comment: ~
+      model: HERO6 Black
+      make: GoPro
+      lens: ~
+      unique_image_id: ~
+      rating: ~
+
