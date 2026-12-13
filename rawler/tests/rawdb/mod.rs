@@ -1156,6 +1156,9 @@ mod fujifilm {
 }
 
 mod gopro {
+  mod hero10_black_raw_modes {
+    super::super::rawdb_test_file!("GoPro", "HERO10 Black", hero10_black_16bit_4x3_gpr, "raw_modes/HERO10 Black_16bit_4x3.GPR");
+  }
   mod hero5_black_raw_modes {
     super::super::rawdb_test_file!("GoPro", "HERO5 Black", hero5_black_16bit_4x3_gpr, "raw_modes/HERO5 Black_16bit_4x3.GPR");
   }
