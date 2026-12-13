@@ -44,9 +44,9 @@ response.
 A change to how raw files are decoded needs samples to test it. Check
 [rawdb.dnglab.org](https://rawdb.dnglab.org) for samples of the cameras and
 modes your change affects, and name them in the pull request. If there are none,
-upload them first (see [CONTRIBUTE_SAMPLES.md](CONTRIBUTE_SAMPLES.md)). CI runs
-the rawdb tests for every pull request. If your change alters the output for
-existing samples, say so in the pull request.
+upload them first (see [CONTRIBUTE_SAMPLES.md](CONTRIBUTE_SAMPLES.md)). A
+maintainer starts the rawdb tests for pull requests that need them. If your
+change alters the output for existing samples, say so in the pull request.
 
 ## Code
 - Format the code with `cargo fmt` and keep `cargo clippy` free of warnings.

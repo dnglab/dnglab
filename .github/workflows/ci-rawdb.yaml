@@ -1,31 +1,99 @@
 name: CI (rawdb)
 
-# Runs the testdata validation that needs the RAWDB_API_KEY secret.
+# Runs the rawdb tests of a pull request on the self-hosted runner, with the
+# rawdb sample cache and the RAWDB_API_KEY secret. They take 2-3 hours, so they
+# run only for pull requests with the `rawdb` label. Only maintainers can set
+# labels.
+#
+# The ruleset of main requires the commit status `rawdb`, not the check of the
+# rawdb job. The gate job sets it for every pull request:
+#
+#   no `rawdb` label                      success "Not requested"
+#   label, event of a repository writer   pending, then success or failure
+#   label, push by someone else           pending "Waiting for approval"
+#
+# Events for other labels leave the status as it is. A job skipped by its
+# condition reports success, and the latest check of a name counts, so the
+# check of a run for another label would pass a rawdb job that is still
+# running. The status changes only where this workflow sets it.
 #
 # This uses `pull_request_target`, so the workflow definition is ALWAYS taken
-# from the base branch (main) — a fork cannot alter these steps by editing the
-# workflow in its PR. The job checks out and runs the fork's code with the
-# secret in scope ("pwn request" surface), so it is gated behind the
-# `builddrone` environment's required reviewers: a maintainer must manually
-# approve each fork PR run after reviewing the diff.
+# from the base branch (main): a fork cannot alter these steps by editing the
+# workflow in its PR. The rawdb job checks out and runs the fork's code with the
+# secret in scope ("pwn request" surface). It starts only if the user who
+# triggered the run can write to the repository: by adding the label, by
+# pushing, or by re-running the workflow. A re-run keeps the event of its run,
+# so re-running the run of a fork's commit approves exactly that commit, after
+# reviewing its diff.
+#
+# The job-started hook of the runner refuses the jobs of every other workflow,
+# see .github/runner/job_started.sh.
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - '**.md'
-      - '.github/workflows/release.yaml'
   pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
 
 jobs:
+  gate:
+    name: rawdb gate
+    if: >-
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+      || github.event.label.name == 'rawdb'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+      statuses: write
+    # One gate at a time per pull request: `gh pr create --label rawdb` sends
+    # `opened` and `labeled` at once. Each gate reads the labels as they are
+    # when it runs. A gate skipped for another label gets a group of its own.
+    concurrency:
+      group: rawdb-gate-${{ github.event.pull_request.number }}-${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'rawdb') && 'pr' || github.run_id }}
+      cancel-in-progress: false
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Set the rawdb status
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          ACTOR: ${{ github.triggering_actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
+          permission="not checked"
+          if ! grep -qxF rawdb <<<"$labels"; then
+            state=success desc="Not requested" run=false
+          else
+            # Bots and users without access give 404
+            permission=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission) || permission=none
+            case $permission in
+              admin|maintain|write)
+                state=pending desc="Running" run=true ;;
+              *)
+                state=pending desc="Waiting for approval: re-run this workflow" run=false ;;
+            esac
+          fi
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f context=rawdb -f state="$state" \
+            -f description="$desc" -f target_url="$RUN_URL" > /dev/null
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "rawdb status of $SHA: $state, $desc (permission of $ACTOR: $permission)" >> "$GITHUB_STEP_SUMMARY"
+
   rawdb:
-    name: Testdata validation with Rust ${{matrix.rust}}
+    name: Testdata validation
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: testdata-avail
-    environment: builddrone
-    strategy:
-      fail-fast: false
-      matrix:
-        rust: [1.89.0]
+    permissions:
+      contents: read
+    # A new run for the pull request cancels the running one. A job that
+    # doesn't run gets a group of its own.
+    concurrency:
+      group: rawdb-${{ github.event.pull_request.number }}-${{ needs.gate.outputs.run == 'true' && 'pr' || github.run_id }}
+      cancel-in-progress: true
     env:
       RAWDB_CACHE: /opt/rawdb_cache
       RAWDB_API_KEY_REQUIRED: "true"
@@ -33,22 +101,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # On pull_request_target this is the fork's head; on push it is empty
-          # and checkout falls back to the pushed commit. Approval is enforced
-          # by the builddrone environment before this code ever runs.
+          # The head of the pull request that the gate approved
           ref: ${{ github.event.pull_request.head.sha }}
           allow-unsafe-pr-checkout: true
+          # The code of the pull request must not find the token in .git/config
+          persist-credentials: false
           # The test selection needs the merge base of the pull request
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: ${{matrix.rust}}
+          toolchain: 1.89.0
       # A pull request that changes only test data runs only the tests of the
       # samples it touches. The selection script comes from the base commit, so
       # a pull request can't change it. If it fails, all tests run.
       - name: Select the rawdb tests
         id: select
-        if: github.event_name == 'pull_request_target'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -99,3 +166,40 @@ jobs:
       - run: cargo run -p rawler --release --example full_render -- "$RUNNER_TEMP/full_render.jpg"
         env:
           RAWDB_API_KEY: ${{ secrets.RAWDB_API_KEY }}
+
+  # A job of its own, so the code of the pull request never runs with a token
+  # that can set statuses
+  report:
+    name: rawdb report
+    needs: [gate, rawdb]
+    if: >-
+      always() && needs.gate.outputs.run == 'true'
+      && (needs.rawdb.result == 'success' || needs.rawdb.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Set the rawdb status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ needs.rawdb.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name')
+          # Without the label, the status stays "Not requested"
+          if ! grep -qxF rawdb <<<"$labels"; then
+            echo "The rawdb label was removed, the status of $SHA stays" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$RESULT" = success ]; then
+            state=success desc="Passed"
+          else
+            state=failure desc="Failed"
+          fi
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f context=rawdb -f state="$state" \
+            -f description="$desc" -f target_url="$RUN_URL" > /dev/null
+          echo "rawdb status of $SHA: $state, $desc" >> "$GITHUB_STEP_SUMMARY"
