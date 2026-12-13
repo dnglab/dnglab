@@ -1168,6 +1168,9 @@ mod gopro {
   mod hero8_black_raw_modes {
     super::super::rawdb_test_file!("GoPro", "HERO8 Black", hero8_black_16bit_4x3_gpr, "raw_modes/HERO8 Black_16bit_4x3.GPR");
   }
+  mod hero9_black_raw_modes {
+    super::super::rawdb_test_file!("GoPro", "HERO9 Black", hero9_black_gpr, "raw_modes/HERO9_Black.GPR");
+  }
 }
 
 mod hasselblad {
