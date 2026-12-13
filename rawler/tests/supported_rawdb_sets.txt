@@ -854,3 +854,4 @@ GoPro/HERO5 Black/raw_modes
 GoPro/HERO6 Black/raw_modes
 GoPro/HERO7 Black/raw_modes
 GoPro/HERO8 Black/raw_modes
+GoPro/HERO9 Black/raw_modes
