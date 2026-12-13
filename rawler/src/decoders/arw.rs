@@ -333,9 +333,11 @@ impl<'a> ArwDecoder<'a> {
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
     // Try tags 0x9416, 0x9050 and 0x940C, skipping tags that are too short
-    let tag_9416_offset = tag_9416_lens_offset(&self.camera.metadata().model);
+    // Offset of the lens ID (LensType2) in tag 0x9416, shifted on some models
+    // (ExifTool, Sony.pm, Tag9416)
+    let tag_9416_offset = self.camera.metadata().param_usize("tag_9416_lens_offset").unwrap_or(0x4b);
     for (tag, offset, mount_offset) in [
-      (ArwMakernoteTag::Tag_9416, tag_9416_offset, Some(tag_9416_offset - 1)),
+      (ArwMakernoteTag::Tag_9416, tag_9416_offset, tag_9416_offset.checked_sub(1)),
       (ArwMakernoteTag::Tag_9050, 263, None),
       (ArwMakernoteTag::Tag_940C, 9, None),
     ] {
@@ -934,19 +936,6 @@ fn sony_tag9cxx_decipher(data: &[u8]) -> Vec<u8> {
   buf
 }
 
-/// Offset of the lens ID (LensType2) in tag 0x9416. The ILCE-7M5 and
-/// ILCE-7RM6 shift it by +3 and the ILME-FX2 and DSC-RX10M5 by +1
-/// (ExifTool, Sony.pm, Tag9416).
-fn tag_9416_lens_offset(model: &str) -> usize {
-  if model.starts_with("ILCE-7M5") || model.starts_with("ILCE-7RM6") {
-    0x4e
-  } else if model.starts_with("ILME-FX2") || model.starts_with("DSC-RX10M5") {
-    0x4c
-  } else {
-    0x4b
-  }
-}
-
 /// Lens ID at `offset` of the enciphered Sony tag `data`, `None` if the tag
 /// is too short
 fn deciphered_lens_id(data: &[u8], offset: usize) -> Option<u16> {
@@ -1131,12 +1120,13 @@ mod arq_tests {
   }
 
   #[test]
-  fn tag_9416_lens_offset_by_model() {
-    assert_eq!(tag_9416_lens_offset("ILCE-7M4"), 0x4b);
-    assert_eq!(tag_9416_lens_offset("ILCE-1"), 0x4b);
-    assert_eq!(tag_9416_lens_offset("ILCE-7M5"), 0x4e);
-    assert_eq!(tag_9416_lens_offset("ILCE-7RM6"), 0x4e);
-    assert_eq!(tag_9416_lens_offset("ILME-FX2"), 0x4c);
-    assert_eq!(tag_9416_lens_offset("DSC-RX10M5"), 0x4c);
+  fn tag_9416_lens_offset_params() {
+    let loader = crate::RawLoader::new();
+    let offset = |model: &str| loader.get_cameras()[&("SONY".to_string(), model.to_string(), String::new())].param_usize("tag_9416_lens_offset");
+    assert_eq!(offset("ILCE-7M4"), None);
+    assert_eq!(offset("ILCE-7M5"), Some(0x4e));
+    assert_eq!(offset("ILCE-7RM6"), Some(0x4e));
+    assert_eq!(offset("ILME-FX2"), Some(0x4c));
+    assert_eq!(offset("DSC-RX10M5"), Some(0x4c));
   }
 }
