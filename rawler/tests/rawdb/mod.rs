@@ -1155,6 +1155,12 @@ mod fujifilm {
   }
 }
 
+mod gopro {
+  mod hero5_black_raw_modes {
+    super::super::rawdb_test_file!("GoPro", "HERO5 Black", hero5_black_16bit_4x3_gpr, "raw_modes/HERO5 Black_16bit_4x3.GPR");
+  }
+}
+
 mod hasselblad {
   mod cfv_raw_modes {
     super::super::rawdb_test_file!("Hasselblad", "CFV", hasselblad_500_mech_iso_100_jpeg_3fr, "raw_modes/Hasselblad 500 mech._ISO_100_JPEG.3FR");
