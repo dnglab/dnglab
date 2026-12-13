@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1
+// SPDX-License-Identifier: LGPL-2.1-only
 // Copyright 2026 Tomas Drimal
 //
 // A port of rawspeed's VC5Decompressor (src/librawspeed/decompressors/
