@@ -90,8 +90,8 @@ data:
         lens_model: ~
         gps: ~
         user_comment: ~
-      model: SIGMA fp
-      make: SIGMA
+      model: fp
+      make: Sigma
       lens: ~
       unique_image_id: ~
       rating: ~
