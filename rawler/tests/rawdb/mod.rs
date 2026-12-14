@@ -1221,6 +1221,7 @@ mod hasselblad {
   }
   mod x2d_100c_raw_modes {
     super::super::rawdb_test_file!("Hasselblad", "X2D 100C", x2d_100c_iso_64_3fr, "raw_modes/X2D 100C_ISO_64.3FR");
+    super::super::rawdb_test_file!("Hasselblad", "X2D 100C", x2d_100c_16bit_4x3_phocus_fff, "raw_modes/X2D_100C_16bit_4x3_phocus.fff");
   }
 }
 
