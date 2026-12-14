@@ -47,8 +47,8 @@ pub struct StiDecoder<'a> {
 impl<'a> StiDecoder<'a> {
   pub fn new(_file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<StiDecoder<'a>> {
     let root = tiff.root_ifd();
-    let make = fetch_tiff_tag!(root, TiffCommonTag::Make).get_string()?.trim_end();
-    let model = fetch_tiff_tag!(root, TiffCommonTag::Model).get_string()?.trim_end();
+    let make = fetch_tiff_tag!(root, TiffCommonTag::Make).get_string()?.trim();
+    let model = fetch_tiff_tag!(root, TiffCommonTag::Model).get_string()?.trim();
     // The model names the back and the camera it is used on, for example
     // "Sinarback eVolution 75, Sinar p3 / f3". The camera database lists the backs.
     let back = model.split_once(',').map_or(model, |(back, _)| back);
