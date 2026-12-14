@@ -1311,8 +1311,8 @@ impl RawLoader {
 
   /// Camera of the database for the make and model of `ifd0`, supported or marked as unsupported
   fn known_camera_with_mode(&self, ifd0: &IFD, mode: &str) -> Result<Option<&Camera>> {
-    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim_end();
-    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim_end();
+    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim();
+    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim();
     Ok(self.known_camera_with_everything(make, model, mode))
   }
 
@@ -1334,8 +1334,8 @@ impl RawLoader {
   }
 
   fn check_supported_with_mode(&self, ifd0: &IFD, mode: &str) -> Result<Camera> {
-    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim_end();
-    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim_end();
+    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim();
+    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim();
     self.check_supported_with_everything(make, model, mode)
   }
 
@@ -1371,8 +1371,8 @@ impl RawLoader {
   }
 
   fn lookup_camera_with_mode(&self, ifd0: &IFD, mode: &str) -> Result<CameraLookup> {
-    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim_end();
-    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim_end();
+    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim();
+    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim();
     Ok(self.lookup_camera_with_everything(make, model, mode))
   }
 
