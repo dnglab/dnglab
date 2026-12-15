@@ -1,0 +1,91 @@
+---
+file:
+  fileSize: 79620782
+  fileName: CFV-50c_ISO_100_JPEG.fff
+  digest: af85101d36e90195115db61ccae437e0
+data:
+  metadata:
+    rawParams:
+      rawWidth: 8374
+      rawHeight: 6304
+      bitDepth: 16
+      cropArea:
+        p:
+          x: 52
+          y: 100
+        d:
+          w: 8272
+          h: 6200
+      activeArea:
+        p:
+          x: 48
+          y: 96
+        d:
+          w: 8280
+          h: 6208
+      blacklevels:
+        levels:
+          - 256/1
+        cpp: 1
+        width: 1
+        height: 1
+      whitelevels:
+        - 65535
+      wbCoeffs:
+        - 2.5829773
+        - 1.0
+        - 1.4042816
+        - ~
+    rawMetadata:
+      exif:
+        orientation: 1
+        copyright: ~
+        artist: ~
+        lens_spec: ~
+        exposure_time: 1/8
+        fnumber: ~
+        aperture_value: ~
+        brightness_value: ~
+        iso_speed_ratings: 100
+        iso_speed: ~
+        recommended_exposure_index: ~
+        sensitivity_type: ~
+        exposure_bias: ~
+        date_time_original: "2000-05-03T15:45:27"
+        create_date: "2000-05-03T15:45:27"
+        modify_date: "2000:05:03 15:45:27"
+        exposure_program: 0
+        timezone_offset: ~
+        offset_time: ~
+        offset_time_original: ~
+        offset_time_digitized: ~
+        sub_sec_time: ~
+        sub_sec_time_original: ~
+        sub_sec_time_digitized: ~
+        shutter_speed_value: 805306368/268435456
+        max_aperture_value: 1/1
+        subject_distance: ~
+        metering_mode: 0
+        light_source: ~
+        flash: 0
+        focal_length: 0/1
+        image_number: ~
+        color_space: ~
+        flash_energy: ~
+        exposure_mode: ~
+        white_balance: ~
+        scene_capture_type: ~
+        subject_distance_range: ~
+        owner_name: ~
+        serial_number: ~
+        lens_serial_number: ~
+        lens_make: ~
+        lens_model: ~
+        gps: ~
+        user_comment: ~
+      model: CFV-50c
+      make: Hasselblad
+      lens: ~
+      unique_image_id: 69458352732556305277097628475840541488
+      rating: ~
+

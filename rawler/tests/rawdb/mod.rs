@@ -1186,6 +1186,10 @@ mod hasselblad {
   mod cfv_50_raw_modes {
     super::super::rawdb_test_file!("Hasselblad", "CFV-50", hasselblad_cfv_50_iso_50_jpeg_fff, "raw_modes/Hasselblad CFV-50_ISO_50_JPEG.FFF");
   }
+  mod cfv_50c_raw_modes {
+    super::super::rawdb_test_file!("Hasselblad", "CFV-50c", cfv_50c_iso_100_jpeg_3fr, "raw_modes/CFV-50c_ISO_100_JPEG.3FR");
+    super::super::rawdb_test_file!("Hasselblad", "CFV-50c", cfv_50c_iso_100_jpeg_fff, "raw_modes/CFV-50c_ISO_100_JPEG.fff");
+  }
   mod h3d_raw_modes {
     super::super::rawdb_test_file!("Hasselblad", "H3D", hasselblad_h3d_iso_50_jpeg_3fr, "raw_modes/Hasselblad H3D_ISO_50_JPEG.3FR");
   }
