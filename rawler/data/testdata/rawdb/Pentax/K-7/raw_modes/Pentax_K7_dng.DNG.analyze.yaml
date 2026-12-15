@@ -1,0 +1,88 @@
+---
+file:
+  fileSize: 14985640
+  fileName: Pentax_K7_dng.DNG
+  digest: d554e2c242afab3cece4968eb71a6759
+data:
+  metadata:
+    rawParams:
+      rawWidth: 4736
+      rawHeight: 3136
+      bitDepth: 12
+      cropArea:
+        p:
+          x: 10
+          y: 10
+        d:
+          w: 4672
+          h: 3104
+      activeArea: ~
+      blacklevels:
+        levels:
+          - 0/1
+          - 0/1
+          - 0/1
+          - 0/1
+        cpp: 1
+        width: 2
+        height: 2
+      whitelevels:
+        - 4095
+      wbCoeffs:
+        - 1.7929688
+        - 1.0
+        - 1.3125
+        - ~
+    rawMetadata:
+      exif:
+        orientation: 6
+        copyright: ROBERT N CLINTON
+        artist: CYBERSHUTTERBUG
+        lens_spec: ~
+        exposure_time: 1/500
+        fnumber: 80/10
+        aperture_value: ~
+        brightness_value: ~
+        iso_speed_ratings: 100
+        iso_speed: ~
+        recommended_exposure_index: ~
+        sensitivity_type: ~
+        exposure_bias: 0/10
+        date_time_original: "2026:12:08 09:03:43"
+        create_date: "2026:12:08 09:03:43"
+        modify_date: "2026:12:08 09:03:43"
+        exposure_program: 0
+        timezone_offset: ~
+        offset_time: ~
+        offset_time_original: ~
+        offset_time_digitized: ~
+        sub_sec_time: ~
+        sub_sec_time_original: ~
+        sub_sec_time_digitized: ~
+        shutter_speed_value: ~
+        max_aperture_value: ~
+        subject_distance: ~
+        metering_mode: 5
+        light_source: ~
+        flash: 16
+        focal_length: 3000/100
+        image_number: ~
+        color_space: ~
+        flash_energy: ~
+        exposure_mode: 0
+        white_balance: 0
+        scene_capture_type: 0
+        subject_distance_range: 3
+        owner_name: ~
+        serial_number: ~
+        lens_serial_number: ~
+        lens_make: ~
+        lens_model: ~
+        gps: ~
+        user_comment: ~
+      model: K-7
+      make: Pentax
+      lens: ~
+      unique_image_id: ~
+      rating: ~
+

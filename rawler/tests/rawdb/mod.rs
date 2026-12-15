@@ -1221,6 +1221,7 @@ mod hasselblad {
   }
   mod x2d_100c_raw_modes {
     super::super::rawdb_test_file!("Hasselblad", "X2D 100C", x2d_100c_iso_64_3fr, "raw_modes/X2D 100C_ISO_64.3FR");
+    super::super::rawdb_test_file!("Hasselblad", "X2D 100C", x2d_100c_16bit_4x3_phocus_fff, "raw_modes/X2D_100C_16bit_4x3_phocus.fff");
   }
 }
 
@@ -2830,6 +2831,7 @@ mod pentax {
   }
   mod k_7_raw_modes {
     super::super::rawdb_test_file!("Pentax", "K-7", pentax_k_7_raw_iso_3200_pef, "raw_modes/PENTAX K-7_RAW_ISO_3200.PEF");
+    super::super::rawdb_test_file!("Pentax", "K-7", pentax_k7_dng_dng, "raw_modes/Pentax_K7_dng.DNG");
   }
   mod k_70_raw_modes {
     super::super::rawdb_test_file!("Pentax", "K-70", pentax_k_70_raw_iso_400_pef, "raw_modes/PENTAX K-70_RAW_ISO_400.PEF");
