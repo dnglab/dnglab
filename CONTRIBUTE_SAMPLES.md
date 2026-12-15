@@ -105,3 +105,9 @@ settings, plus all the raw sizes, that is:
  * 14bit-lossless-compressed
  * L (large), M (medium), S (small) formats
  * APS-C S35 mode
+
+## Hasselblad
+
+The core set must consist of a shot pair:
+ * **3FR** mode: ISO 100
+ * **FFF** mode: above 3FR file converted by Phocus
