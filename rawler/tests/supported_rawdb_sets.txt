@@ -466,6 +466,7 @@ Minolta/Dynax 5D/raw_modes
 Minolta/Maxxum 7D/raw_modes
 Mamiya/ZD/raw_modes
 Hasselblad/CFV-50/raw_modes
+Hasselblad/CFV-50c/raw_modes
 Hasselblad/CFV/raw_modes
 Hasselblad/H3D/raw_modes
 Hasselblad/H4D-50/raw_modes
