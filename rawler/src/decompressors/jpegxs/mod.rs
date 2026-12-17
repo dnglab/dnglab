@@ -178,7 +178,14 @@ fn decode_planes(stream: &[u8], header: &header::Header) -> Result<Vec<Vec<i32>>
 /// Decode a Nikon HE/HE* codestream into a `width` x `height` RGGB CFA mosaic.
 /// Rejects streams whose header dimensions do not match `(width, height)`
 /// before allocating.
+///
+/// A `dummy` decode describes the image and reads nothing of the stream, as
+/// the other decompressors' do: a caller that holds only the file's metadata
+/// (the strip not read, or zeros in its place) still learns the size.
 pub fn decode(stream: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+  if dummy {
+    return Ok(PixU16::new_uninit(width, height));
+  }
   let header = header::parse(stream)?;
   if (header.grid_width as usize, header.grid_height as usize) != (width, height) {
     return Err(decoder_error!(
@@ -206,6 +213,17 @@ mod tests {
     bytes[at] = value;
     let header = header::parse(&bytes).expect("header parses");
     check_profile(&header, 6064 * 4040 / 16).expect_err("rejected").to_string()
+  }
+
+  #[test]
+  fn a_dummy_decode_reads_nothing_of_the_stream() {
+    // The strip absent, and zeros where it would be: the size the container
+    // gave is the answer either way, and no header is asked for.
+    for stream in [&[][..], &[0u8; 64][..]] {
+      let image = decode(stream, 6064, 4040, true).expect("described");
+      assert_eq!((image.width, image.height), (6064, 4040));
+    }
+    assert!(decode(&[0u8; 64], 6064, 4040, false).is_err(), "a real decode still wants its header");
   }
 
   #[test]
