@@ -835,6 +835,7 @@ Fujifilm/X-T3/raw_modes
 Fujifilm/X-T4/raw_modes
 Fujifilm/X-T4/compressed
 Fujifilm/X-T5/raw_modes
+Fujifilm/X-T6/raw_modes
 Fujifilm/X-T50/raw_modes
 OM/OM-1/raw_modes
 OM/OM-1 Mark II/raw_modes

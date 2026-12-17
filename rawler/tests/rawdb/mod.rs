@@ -1109,6 +1109,11 @@ mod fujifilm {
     super::super::rawdb_test_file!("Fujifilm", "X-T50", xt50_14bit_lossy_raf, "raw_modes/XT50_14bit_lossy.RAF");
     super::super::rawdb_test_file!("Fujifilm", "X-T50", xt50_14bit_uncompressed_raf, "raw_modes/XT50_14bit_uncompressed.RAF");
   }
+  mod x_t6_raw_modes {
+    super::super::rawdb_test_file!("Fujifilm", "X-T6", x_t6_iso_125_compressed_raf, "raw_modes/X-T6_ISO_125_Compressed.RAF");
+    super::super::rawdb_test_file!("Fujifilm", "X-T6", x_t6_iso_125_lossless_raf, "raw_modes/X-T6_ISO_125_Lossless.RAF");
+    super::super::rawdb_test_file!("Fujifilm", "X-T6", x_t6_iso_125_uncompressed_raf, "raw_modes/X-T6_ISO_125_Uncompressed.RAF");
+  }
   mod x100f_compressed {
     super::super::rawdb_test_file!("Fujifilm", "X100F", x100f_lossless_compressed_raw_temple_raf, "compressed/X100F_lossless_compressed_raw_Temple.RAF");
   }
