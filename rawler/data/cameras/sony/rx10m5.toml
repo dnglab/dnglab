@@ -7,6 +7,10 @@ clean_model = "DSC-RX10M5"
 color_pattern = "RGGB"
 bps = 8
 
+[cameras.params]
+# Lens ID offset in tag 0x9416 (ExifTool, Sony.pm, Tag9416)
+tag_9416_lens_offset = 0x4c
+
 [cameras.color_matrix]
 A = [0.8852, -0.3765, -0.0028, -0.3758, 1.2219, 0.1702, -0.0297, 0.1042, 0.6023]
 D65 = [0.7699, -0.2566, -0.0629, -0.2967, 1.127, 0.1928, -0.0378, 0.1286, 0.4807]

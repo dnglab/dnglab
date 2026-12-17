@@ -333,10 +333,13 @@ impl<'a> ArwDecoder<'a> {
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
     // Try tags 0x9416, 0x9050 and 0x940C, skipping tags that are too short
-    for (tag, offset) in [
-      (ArwMakernoteTag::Tag_9416, 0x004b),
-      (ArwMakernoteTag::Tag_9050, 263),
-      (ArwMakernoteTag::Tag_940C, 9),
+    // Offset of the lens ID (LensType2) in tag 0x9416, shifted on some models
+    // (ExifTool, Sony.pm, Tag9416)
+    let tag_9416_offset = self.camera.metadata().param_usize("tag_9416_lens_offset").unwrap_or(0x4b);
+    for (tag, offset, mount_offset) in [
+      (ArwMakernoteTag::Tag_9416, tag_9416_offset, tag_9416_offset.checked_sub(1)),
+      (ArwMakernoteTag::Tag_9050, 263, None),
+      (ArwMakernoteTag::Tag_940C, 9, None),
     ] {
       if let Some(Entry {
         value: Value::Undefined(params),
@@ -344,6 +347,13 @@ impl<'a> ArwDecoder<'a> {
       }) = self.makernote.get_entry(tag)
         && let Some(lens_id) = deciphered_lens_id(params, offset)
       {
+        // The lens ID in 0x9416 is only valid for E-mount lenses (LensMount 2)
+        if let Some(mount_offset) = mount_offset
+          && params.get(mount_offset).map(|v| SONY_TAG_940X_DECIPHER_TABLE[*v as usize]) != Some(2)
+        {
+          debug!("Lens mount in tag 0x9416 is not E-mount");
+          return Ok(None);
+        }
         debug!("Lens Id tag: {}", lens_id);
 
         let resolver = LensResolver::new()
@@ -1107,5 +1117,16 @@ mod arq_tests {
     assert_eq!(deciphered_lens_id(&data, 3), None);
     assert_eq!(deciphered_lens_id(&data, 4), None);
     assert_eq!(deciphered_lens_id(&[], 0x4b), None);
+  }
+
+  #[test]
+  fn tag_9416_lens_offset_params() {
+    let loader = crate::RawLoader::new();
+    let offset = |model: &str| loader.get_cameras()[&("SONY".to_string(), model.to_string(), String::new())].param_usize("tag_9416_lens_offset");
+    assert_eq!(offset("ILCE-7M4"), None);
+    assert_eq!(offset("ILCE-7M5"), Some(0x4e));
+    assert_eq!(offset("ILCE-7RM6"), Some(0x4e));
+    assert_eq!(offset("ILME-FX2"), Some(0x4c));
+    assert_eq!(offset("DSC-RX10M5"), Some(0x4c));
   }
 }
