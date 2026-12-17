@@ -13,7 +13,6 @@ use crate::RawImage;
 use crate::RawLoader;
 use crate::RawlerError;
 use crate::Result;
-use crate::alloc_image_plain;
 use crate::analyze::FormatDump;
 use crate::bits::BEu32;
 use crate::bits::Endian;
@@ -341,7 +340,7 @@ impl<'a> Decoder for RafDecoder<'a> {
         }
         decompress_fuji(&src, width, height, bps, &corrected_cfa)?
       } else {
-        alloc_image_plain!(width, height, dummy)
+        PixU16::new_uninit(width, height)
       }
     } else {
       match bps {
