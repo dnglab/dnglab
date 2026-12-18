@@ -46,7 +46,9 @@ fn decode<T: SubPixel + FromBytes + IntoBytes>(
   src: &[u8],
   format: impl FnOnce(&JxlBitDepth) -> std::result::Result<JxlDataFormat, String>,
 ) -> std::result::Result<Vec<T>, String> {
-  let mut decoder = JxlDecoder::new(JxlDecoderOptions::default());
+  let mut options = JxlDecoderOptions::default();
+  options.invalid_file_workarounds.disable_16bit_modular_buffers = true;
+  let mut decoder = JxlDecoder::new(options);
   let mut input = src;
   let error = |err: jxl::error::Error| format!("Failed to decode JPEG-XL image: {}", err);
   decoder.process(&mut input, None, None).map_err(error)?;
@@ -305,7 +307,6 @@ mod tests {
 
   /// Lossy codestreams with LF coefficients above 16 bits are decoded with 32-bit buffers, as by libjxl
   #[test]
-  #[ignore = "jxl-rs decodes with 16-bit buffers when the header signals them"]
   fn lossy_float_codestream_with_large_lf_coefficients() -> std::result::Result<(), String> {
     let mut out = vec![0_f32; 8 * 4 * 3];
     JpegXLDecompressor::new(16).decompress(JXL_FLOAT_LOSSY_LARGE_LF, 0, out.chunks_exact_mut(8 * 3), 8 * 3)?;
