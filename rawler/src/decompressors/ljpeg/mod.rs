@@ -226,7 +226,9 @@ pub struct LjpegDecompressor<'a> {
   predictor: usize,
   point_transform: usize,
   restart_interval: usize,
-  dhts: Vec<HuffTable>,
+  /// Only the tables that the stream defines. Each has a size of about 50 KiB,
+  /// so the others are not allocated.
+  dhts: [Option<Box<HuffTable>>; 4],
 }
 
 impl<'a> LjpegDecompressor<'a> {
@@ -279,13 +281,11 @@ impl<'a> LjpegDecompressor<'a> {
       }
     }
 
-    let mut dhts = Vec::new();
-    for i in 0..4 {
-      dhts.push(if dht_init[i] {
-        HuffTable::new(dht_bits[i], dht_huffval[i], dng_bug)?
-      } else {
-        HuffTable::empty()
-      });
+    let mut dhts = [const { None }; 4];
+    for (i, dht) in dhts.iter_mut().enumerate() {
+      if dht_init[i] {
+        *dht = Some(Box::new(HuffTable::new(dht_bits[i], dht_huffval[i], dng_bug)?));
+      }
     }
 
     log::debug!(
@@ -485,7 +485,7 @@ impl<'a> LjpegDecompressor<'a> {
     self
       .dhts
       .get(info.dc_tbl_num)
-      .filter(|table| table.is_initialized())
+      .and_then(|table| table.as_deref())
       .ok_or_else(|| format!("ljpeg: Huffman table {} of component {} is not defined", info.dc_tbl_num, component))
   }
 
