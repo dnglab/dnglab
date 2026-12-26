@@ -23,6 +23,7 @@
 |Canon                               | Canon EOS 3000D                         | ✅ Yes | all |  |
 |Canon                               | Canon EOS 300D DIGITAL                  | ✅ Yes | all |  |
 |Canon                               | Canon EOS 30D                           | ✅ Yes | all |  |
+|Canon                               | Canon EOS 350D                          | ✅ Yes | all |  |
 |Canon                               | Canon EOS 350D DIGITAL                  | ✅ Yes | all |  |
 |Canon                               | Canon EOS 350D Digital                  | ✅ Yes | all |  |
 |Canon                               | Canon EOS 4000D                         | ✅ Yes | all |  |
@@ -109,6 +110,7 @@
 |Canon                               | Canon EOS R5m2                          | ✅ Yes | craw, crm, raw | support for CRM raw movie frame extraction, support for CRM raw movie frame extraction, support for CRM raw movie frame extraction, support for CRM raw movie frame extraction |
 |Canon                               | Canon EOS R6                            | ✅ Yes | craw, raw |  |
 |Canon                               | Canon EOS R6 Mark III                   | ✅ Yes | craw, crm, raw |  |
+|Canon                               | Canon EOS R6 V                          | ❌ No (missing samples) | craw, crm, raw |  |
 |Canon                               | Canon EOS R6m2                          | ✅ Yes | craw, raw |  |
 |Canon                               | Canon EOS R7                            | ✅ Yes | craw, raw |  |
 |Canon                               | Canon EOS R8                            | ✅ Yes | craw, raw |  |
@@ -123,6 +125,7 @@
 |Canon                               | Canon EOS REBEL T5i                     | ✅ Yes | all |  |
 |Canon                               | Canon EOS REBEL T7i                     | ✅ Yes | all |  |
 |Canon                               | Canon EOS RP                            | ✅ Yes | craw, raw |  |
+|Canon                               | Canon EOS Ra                            | ✅ Yes | craw, raw |  |
 |Canon                               | Canon EOS Rebel SL2                     | ✅ Yes | all |  |
 |Canon                               | Canon EOS Rebel SL3                     | ✅ Yes | craw, raw |  |
 |Canon                               | Canon EOS Rebel T100                    | ✅ Yes | all |  |
@@ -169,6 +172,7 @@
 |Canon                               | Canon PowerShot G9 X                    | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot G9 X Mark II            | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot Pro1                    | ✅ Yes | all |  |
+|Canon                               | Canon PowerShot Pro70                   | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot S100                    | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot S100 CRW                | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot S100V                   | ✅ Yes | all |  |
@@ -185,6 +189,7 @@
 |Canon                               | Canon PowerShot S95                     | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot SX1 IS                  | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot SX150 IS                | ✅ Yes | all |  |
+|Canon                               | Canon PowerShot SX20 IS                 | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot SX220 HS                | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot SX260 HS                | ✅ Yes | all |  |
 |Canon                               | Canon PowerShot SX40 HS                 | ✅ Yes | all |  |
@@ -201,6 +206,7 @@
 |Canon                               | PowerShot A640                          | ✅ Yes | all |  |
 |Canon                               | PowerShot A650                          | ✅ Yes | all |  |
 |Canon                               | PowerShot A720 IS                       | ✅ Yes | all |  |
+|Canon                               | PowerShot ELPH 180                      | ✅ Yes | all |  |
 |Canon                               | PowerShot S3 IS                         | ✅ Yes | all |  |
 |Canon                               | PowerShot SX110 IS                      | ✅ Yes | all |  |
 |EASTMAN KODAK COMPANY               | KODAK EASYSHARE Z1015 IS DIGITAL CAMERA | ✅ Yes | all |  |
@@ -252,6 +258,7 @@
 |FUJIFILM                            | X-A1                                    | ✅ Yes | all |  |
 |FUJIFILM                            | X-A10                                   | ✅ Yes | all |  |
 |FUJIFILM                            | X-A2                                    | ✅ Yes | all |  |
+|FUJIFILM                            | X-A20                                   | ❌ No (missing samples) | all |  |
 |FUJIFILM                            | X-A3                                    | ✅ Yes | all |  |
 |FUJIFILM                            | X-A5                                    | ✅ Yes | all |  |
 |FUJIFILM                            | X-A7                                    | ✅ Yes | all |  |
@@ -285,6 +292,7 @@
 |FUJIFILM                            | X-T4                                    | ✅ Yes | all |  |
 |FUJIFILM                            | X-T5                                    | ✅ Yes | all |  |
 |FUJIFILM                            | X-T50                                   | ✅ Yes | all |  |
+|FUJIFILM                            | X-T6                                    | ✅ Yes | all |  |
 |FUJIFILM                            | X10                                     | ✅ Yes | all |  |
 |FUJIFILM                            | X100F                                   | ✅ Yes | all |  |
 |FUJIFILM                            | X100S                                   | ✅ Yes | all |  |
@@ -298,10 +306,21 @@
 |FUJIFILM                            | XF10                                    | ✅ Yes | all |  |
 |FUJIFILM                            | XQ1                                     | ✅ Yes | all |  |
 |FUJIFILM                            | XQ2                                     | ✅ Yes | all |  |
+|GoPro                               | HERO10 Black                            | ✅ Yes | dng |  |
+|GoPro                               | HERO11 Black                            | ✅ Yes | dng |  |
+|GoPro                               | HERO5 Black                             | ✅ Yes | dng |  |
+|GoPro                               | HERO6 Black                             | ✅ Yes | dng |  |
+|GoPro                               | HERO7 Black                             | ✅ Yes | dng |  |
+|GoPro                               | HERO8 Black                             | ✅ Yes | dng |  |
+|GoPro                               | HERO9 Black                             | ✅ Yes | dng |  |
+|HASSELBLAD                          | Lunar                                   | ✅ Yes | all |  |
+|HASSELBLAD                          | Stellar                                 | ❌ No (missing samples) | all |  |
 |Hasselblad                          | CFV 100C/907X                           | ✅ Yes | all |  |
+|Hasselblad                          | CFV-50c/Flash Sync                      | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad 500 mech.                    | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad CFV 100C                     | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad CFV-50                       | ✅ Yes | all |  |
+|Hasselblad                          | Hasselblad CFV-50c                      | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad H3D                          | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad H4D-40                       | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad H4D-50                       | ✅ Yes | all |  |
@@ -310,20 +329,27 @@
 |Hasselblad                          | Hasselblad H6D-100cMS                   | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad X1D                          | ✅ Yes | all |  |
 |Hasselblad                          | Hasselblad X2D 100C                     | ✅ Yes | all |  |
+|Hasselblad                          | Hasselblad X2D II 100C                  | ❌ No (missing samples) | all |  |
 |Hasselblad                          | X1D II 50C                              | ✅ Yes | all |  |
 |Hasselblad                          | X2D 100C                                | ✅ Yes | all |  |
+|Hasselblad                          | X2D II 100C                             | ❌ No (missing samples) | all |  |
 |KODAK                               | DCS460D         FILE VERSION 3          | ✅ Yes | all |  |
 |KODAK                               | EOSDCS1B        FILE VERSION 3          | ✅ Yes | all |  |
 |KODAK                               | EOSDCS3C        FILE VERSION 3          | ✅ Yes | all |  |
 |KONICA MINOLTA                      | ALPHA 7D                                | ✅ Yes | all |  |
+|KONICA MINOLTA                      | ALPHA SWEET DIGITAL                     | ✅ Yes | all |  |
+|KONICA MINOLTA                      | ALPHA-5 DIGITAL                         | ✅ Yes | all |  |
 |KONICA MINOLTA                      | ALPHA-7 DIGITAL                         | ✅ Yes | all |  |
+|KONICA MINOLTA                      | DYNAX 5D                                | ✅ Yes | all |  |
 |KONICA MINOLTA                      | DYNAX 7D                                | ✅ Yes | all |  |
 |KONICA MINOLTA                      | DiMAGE A200                             | ✅ Yes | all |  |
+|KONICA MINOLTA                      | MAXXUM 5D                               | ✅ Yes | all |  |
 |KONICA MINOLTA                      | MAXXUM 7D                               | ✅ Yes | all |  |
 |Kodak                               | DCS Pro 14N                             | ✅ Yes | all |  |
 |Kodak                               | DCS Pro 14nx                            | ✅ Yes | all |  |
 |Kodak                               | DCS Pro SLR/c                           | ✅ Yes | all |  |
 |Kodak                               | DCS Pro SLR/n                           | ✅ Yes | all |  |
+|Kodak                               | DCS520C                                 | ✅ Yes | all |  |
 |Kodak                               | DCS560C                                 | ✅ Yes | all |  |
 |Kodak                               | DCS760C                                 | ✅ Yes | all |  |
 |Konica Minolta Camera, Inc.         | DiMAGE A2                               | ✅ Yes | all |  |
@@ -333,19 +359,41 @@
 |LEICA                               | D-LUX 3                                 | ✅ Yes | 16:9 |  |
 |LEICA                               | D-LUX 4                                 | ✅ Yes | 3:2 |  |
 |LEICA                               | D-LUX 5                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
+|LEICA                               | D-LUX 6                                 | ⚠️ Partial | 16:9, 1:1, 3:2, 4:3 | 1:1 unsupported (missing samples), 3:2 unsupported (missing samples), 4:3 unsupported (missing samples) |
+|LEICA                               | D-LUX2                                  | ❌ No (missing samples) | 16:9 |  |
 |LEICA                               | DIGILUX 2                               | ✅ Yes | 4:3 |  |
 |LEICA                               | DIGILUX 3                               | ✅ Yes | 4:3 |  |
 |LEICA                               | V-LUX (Typ 114)                         | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |LEICA                               | V-LUX 1                                 | ✅ Yes | 3:2, 4:3 |  |
+|LEICA                               | V-LUX 2                                 | ❌ No (missing samples) | 16:9, 1:1, 3:2, 4:3 |  |
+|LEICA                               | V-LUX 3                                 | ❌ No (missing samples) | 16:9, 1:1, 3:2, 4:3 |  |
 |LEICA                               | V-LUX 4                                 | ✅ Yes | 4:3 |  |
 |LEICA CAMERA AG                     | C-Lux                                   | ✅ Yes | 3:2 |  |
+|LEICA CAMERA AG                     | D-LUX 8 "100 YEARS OF LEICA"            | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | D-Lux 7                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |LEICA CAMERA AG                     | LEICA CL                                | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA D-Lux 8                           | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | LEICA Q (Typ 116)                       | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | LEICA Q2                                | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA Q2 MONO                           | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA Q3                                | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA Q3 43                             | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA Q3 43 MONO                        | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA Q3 MONO                           | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | LEICA SL (Typ 601)                      | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | LEICA SL2                               | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA SL2-S                             | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA SL3                               | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | LEICA SL3-P                             | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA SL3-S                             | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA T (Typ 701)                       | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA TL                                | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA TL2                               | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA X (Typ 113)                       | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA X VARIO (Typ 107)                 | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA X-E (Typ 102)                     | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA X-U (Typ 113)                     | ✅ Yes | dng |  |
+|LEICA CAMERA AG                     | LEICA X1                                | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | LEICA X2                                | ✅ Yes | dng |  |
 |LEICA CAMERA AG                     | V-Lux 5                                 | ✅ Yes | 3:2 |  |
 |Leaf                                | Credo 40                                | ✅ Yes | all |  |
@@ -355,13 +403,27 @@
 |Leaf                                | Leaf Aptus 22                           | ✅ Yes | all |  |
 |Leaf                                | Leaf Aptus 75                           | ✅ Yes | all |  |
 |Leica Camera AG                     | LEICA M (Typ 240)                       | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M (Typ 262)                       | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M EV1                             | ✅ Yes | dng |  |
 |Leica Camera AG                     | LEICA M MONOCHROM (Typ 246)             | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M-D (Typ 262)                     | ✅ Yes | dng |  |
 |Leica Camera AG                     | LEICA M10                               | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M10 MONOCHROM                     | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M10-D                             | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M10-P                             | ✅ Yes | dng |  |
 |Leica Camera AG                     | LEICA M10-R                             | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M11                               | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M11 Monochrom                     | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M11-D                             | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA M11-P                             | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA S (Typ 007)                       | ✅ Yes | dng |  |
+|Leica Camera AG                     | LEICA S3                                | ✅ Yes | dng |  |
 |Leica Camera AG                     | M Monochrom                             | ✅ Yes | dng |  |
 |Leica Camera AG                     | M8 Digital Camera                       | ✅ Yes | dng |  |
 |Leica Camera AG                     | M9 Digital Camera                       | ✅ Yes | dng |  |
+|Leica Camera AG                     | S2                                      | ✅ Yes | dng |  |
 |Mamiya-OP Co.,Ltd.                  | MAMIYA ZD                               | ✅ Yes | all |  |
+|Minolta Co., Ltd.                   | DiMAGE 5                                | ✅ Yes | all |  |
 |Minolta Co., Ltd.                   | DiMAGE 7                                | ✅ Yes | all |  |
 |Minolta Co., Ltd.                   | DiMAGE 7Hi                              | ✅ Yes | all |  |
 |Minolta Co., Ltd.                   | DiMAGE 7i                               | ✅ Yes | all |  |
@@ -372,6 +434,7 @@
 |NIKON                               | COOLPIX P6000                           | ✅ Yes | 12bit |  |
 |NIKON                               | COOLPIX P7000                           | ✅ Yes | 12bit |  |
 |NIKON                               | COOLPIX P7100                           | ✅ Yes | 12bit |  |
+|NIKON                               | COOLPIX P7700                           | ✅ Yes | 12bit |  |
 |NIKON                               | COOLPIX P7800                           | ✅ Yes | 12bit |  |
 |NIKON                               | E5400                                   | ✅ Yes | 12bit |  |
 |NIKON                               | E5700                                   | ✅ Yes | 12bit |  |
@@ -386,13 +449,16 @@
 |NIKON CORPORATION                   | NIKON 1 J1                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 J2                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 J3                              | ✅ Yes | 12bit |  |
+|NIKON CORPORATION                   | NIKON 1 J4                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 J5                              | ✅ Yes | 12bit |  |
+|NIKON CORPORATION                   | NIKON 1 S1                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 S2                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 V1                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 V2                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON 1 V3                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON D1                                | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON D100                              | ✅ Yes | 12bit |  |
+|NIKON CORPORATION                   | NIKON D1H                               | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON D1X                               | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON D200                              | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON D2H                               | ✅ Yes | 12bit |  |
@@ -440,6 +506,7 @@
 |NIKON CORPORATION                   | NIKON D800                              | ✅ Yes | 12bit, 14bit |  |
 |NIKON CORPORATION                   | NIKON D800E                             | ✅ Yes | 12bit, 14bit |  |
 |NIKON CORPORATION                   | NIKON D810                              | ✅ Yes | 12bit, 14bit |  |
+|NIKON CORPORATION                   | NIKON D810A                             | ✅ Yes | 12bit, 14bit |  |
 |NIKON CORPORATION                   | NIKON D850                              | ✅ Yes | 12bit, 14bit |  |
 |NIKON CORPORATION                   | NIKON D90                               | ✅ Yes | 12bit |  |
 |NIKON CORPORATION                   | NIKON Df                                | ✅ Yes | 12bit, 14bit |  |
@@ -458,6 +525,8 @@
 |NIKON CORPORATION                   | NIKON Z5_2                              | ✅ Yes | 14bit |  |
 |NIKON CORPORATION                   | NIKON Z6_3                              | ✅ Yes | 14bit |  |
 |NIKON CORPORATION                   | NIKON ZR                                | ✅ Yes | 14bit |  |
+|Nikon                               | Nikon COOLSCAN IV ED                    | ✅ Yes | 8bit |  |
+|Nikon                               | Nikon COOLSCAN V ED                     | ✅ Yes | 16bit |  |
 |Nikon                               | Nikon SUPER COOLSCAN 5000 ED            | ✅ Yes | 16bit |  |
 |OLYMPUS CORPORATION                 | C5060WZ                                 | ✅ Yes | all |  |
 |OLYMPUS CORPORATION                 | C8080WZ                                 | ✅ Yes | all |  |
@@ -510,6 +579,7 @@
 |OLYMPUS IMAGING CORP.               | E-PM1                                   | ✅ Yes | all |  |
 |OLYMPUS IMAGING CORP.               | E-PM2                                   | ✅ Yes | all |  |
 |OLYMPUS IMAGING CORP.               | SH-2                                    | ✅ Yes | all |  |
+|OLYMPUS IMAGING CORP.               | SH-3                                    | ❌ No (missing samples) | all |  |
 |OLYMPUS IMAGING CORP.               | SP320                                   | ✅ Yes | all |  |
 |OLYMPUS IMAGING CORP.               | SP350                                   | ✅ Yes | all |  |
 |OLYMPUS IMAGING CORP.               | SP500UZ                                 | ✅ Yes | all |  |
@@ -530,30 +600,39 @@
 |OM Digital Solutions                | OM-3                                    | ✅ Yes | highres |  |
 |OM Digital Solutions                | OM-5                                    | ✅ Yes | highres |  |
 |OM Digital Solutions                | OM-5MarkII                              | ✅ Yes | highres |  |
+|OM Digital Solutions                | PEN                                     | ✅ Yes | highres |  |
 |OM Digital Solutions                | TG-7                                    | ✅ Yes | all |  |
 |PENTAX                              | PENTAX 645D                             | ✅ Yes | all |  |
+|PENTAX                              | PENTAX K-01                             | ✅ Yes | dng |  |
+|PENTAX                              | PENTAX K-30                             | ✅ Yes | dng |  |
 |PENTAX                              | PENTAX K-5                              | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K-5 II                           | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K-5 II s                         | ✅ Yes | all |  |
+|PENTAX                              | PENTAX K-50                             | ✅ Yes | dng |  |
+|PENTAX                              | PENTAX K-500                            | ✅ Yes | dng |  |
 |PENTAX                              | PENTAX K-7                              | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K-m                              | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K-r                              | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K-x                              | ✅ Yes | all |  |
+|PENTAX                              | PENTAX K2000                            | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K200D                            | ✅ Yes | all |  |
 |PENTAX                              | PENTAX K20D                             | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX *ist D                           | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX *ist DL                          | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX *ist DL2                         | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX *ist DS                          | ✅ Yes | all |  |
+|PENTAX Corporation                  | PENTAX *ist DS2                         | ❌ No (missing samples) | all |  |
 |PENTAX Corporation                  | PENTAX K100D                            | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX K100D Super                      | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX K10D                             | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX K110D                            | ✅ Yes | all |  |
 |Panasonic                           | DC-FZ10002                              | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
+|Panasonic                           | DC-FZ45                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ80                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ80D                                | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ82                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ82D                                | ✅ Yes | 4:3 |  |
+|Panasonic                           | DC-FZ83                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ85                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ85D                                | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-G100                                 | ✅ Yes | 4:3 |  |
@@ -597,6 +676,7 @@
 |Panasonic                           | DC-TZ202D                               | ✅ Yes | 3:2 |  |
 |Panasonic                           | DC-TZ220                                | ✅ Yes | 3:2 |  |
 |Panasonic                           | DC-TZ220D                               | ✅ Yes | 3:2 |  |
+|Panasonic                           | DC-TZ300                                | ✅ Yes | 3:2 |  |
 |Panasonic                           | DC-TZ90                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-TZ91                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-TZ92                                 | ✅ Yes | 4:3 |  |
@@ -609,6 +689,7 @@
 |Panasonic                           | DC-ZS200D                               | ✅ Yes | 3:2 |  |
 |Panasonic                           | DC-ZS220                                | ✅ Yes | 3:2 |  |
 |Panasonic                           | DC-ZS220D                               | ✅ Yes | 3:2 |  |
+|Panasonic                           | DC-ZS300                                | ✅ Yes | 3:2 |  |
 |Panasonic                           | DC-ZS70                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-ZS80                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-ZS99                                 | ✅ Yes | 4:3 |  |
@@ -640,6 +721,7 @@
 |Panasonic                           | DMC-G6                                  | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-G7                                  | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-G70                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
+|Panasonic                           | DMC-G8                                  | ✅ Yes | 4:3 |  |
 |Panasonic                           | DMC-G80                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DMC-G81                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DMC-G85                                 | ✅ Yes | 4:3 |  |
@@ -655,7 +737,7 @@
 |Panasonic                           | DMC-GH3                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-GH4                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-GM1                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
-|Panasonic                           | DMC-GM1S                                | ✅ Yes | 4:3 |  |
+|Panasonic                           | DMC-GM1S                                | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-GM5                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-GX1                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DMC-GX7                                 | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
@@ -695,6 +777,7 @@
 |Phase One A/S                       | H 25                                    | ✅ Yes | all |  |
 |Phase One A/S                       | IQ140                                   | ✅ Yes | all |  |
 |Phase One A/S                       | IQ150                                   | ✅ Yes | all |  |
+|Phase One A/S                       | IQ160                                   | ❌ No (missing samples) | all |  |
 |Phase One A/S                       | IQ180                                   | ✅ Yes | all |  |
 |Phase One A/S                       | IQ3 100MP                               | ✅ Yes | all |  |
 |Phase One A/S                       | IQ3 100MP Trichr                        | ✅ Yes | all |  |
@@ -702,11 +785,14 @@
 |Phase One A/S                       | P25                                     | ✅ Yes | all |  |
 |Phase One A/S                       | P25+                                    | ✅ Yes | all |  |
 |Phase One A/S                       | P30                                     | ✅ Yes | all |  |
+|Phase One A/S                       | P40+                                    | ✅ Yes | all |  |
 |Phase One A/S                       | P45                                     | ✅ Yes | all |  |
 |Phase One A/S                       | P45+                                    | ✅ Yes | all |  |
 |Phase One A/S                       | P65+                                    | ✅ Yes | all |  |
 |Phase One A/S                       | iXU-RS1000 NIR                          | ✅ Yes | all |  |
 |Phase One A/S                       | iXU180                                  | ✅ Yes | all |  |
+|RICOH IMAGING COMPANY, LTD.         | GR                                      | ✅ Yes | dng |  |
+|RICOH IMAGING COMPANY, LTD.         | GR II                                   | ✅ Yes | dng |  |
 |RICOH IMAGING COMPANY, LTD.         | PENTAX 645Z                             | ✅ Yes | all |  |
 |RICOH IMAGING COMPANY, LTD.         | PENTAX K-1                              | ✅ Yes | all |  |
 |RICOH IMAGING COMPANY, LTD.         | PENTAX K-1 Mark II                      | ✅ Yes | all |  |
@@ -719,8 +805,13 @@
 |RICOH IMAGING COMPANY, LTD.         | PENTAX K-S2                             | ✅ Yes | all |  |
 |RICOH IMAGING COMPANY, LTD.         | PENTAX KF                               | ✅ Yes | all |  |
 |RICOH IMAGING COMPANY, LTD.         | PENTAX KP                               | ✅ Yes | all |  |
+|RICOH IMAGING COMPANY, LTD.         | RICOH GR III                            | ✅ Yes | dng |  |
+|RICOH IMAGING COMPANY, LTD.         | RICOH GR IIIx                           | ✅ Yes | dng |  |
+|RICOH IMAGING COMPANY, LTD.         | RICOH GR IV Monochrome                  | ✅ Yes | dng |  |
+|SAMSUNG                             | EK-GN120                                | ✅ Yes | all |  |
 |SAMSUNG                             | EX1                                     | ✅ Yes | all |  |
 |SAMSUNG                             | EX2F                                    | ✅ Yes | all |  |
+|SAMSUNG                             | NX U                                    | ✅ Yes | all |  |
 |SAMSUNG                             | NX mini                                 | ✅ Yes | all |  |
 |SAMSUNG                             | NX1                                     | ✅ Yes | all |  |
 |SAMSUNG                             | NX10                                    | ✅ Yes | all |  |
@@ -738,11 +829,15 @@
 |SAMSUNG                             | NX300M                                  | ✅ Yes | all |  |
 |SAMSUNG                             | NX3300                                  | ✅ Yes | all |  |
 |SAMSUNG                             | NX5                                     | ✅ Yes | all |  |
-|SAMSUNG                             | NX500                                   | ✅ Yes | all |  |
+|SAMSUNG                             | NX500                                   | ✅ Yes | 12bit |  |
 |SAMSUNG                             | WB2000                                  | ✅ Yes | all |  |
+|SAMSUNG TECHWIN                     | GX-1L                                   | ✅ Yes | all |  |
+|SAMSUNG TECHWIN                     | GX-1S                                   | ✅ Yes | all |  |
 |SEIKO EPSON CORP.                   | R-D1                                    | ✅ Yes | all |  |
 |SEIKO EPSON CORP.                   | R-D1s                                   | ✅ Yes | all |  |
 |SEIKO EPSON CORP.                   | R-D1x                                   | ✅ Yes | all |  |
+|SIGMA                               | SIGMA fp                                | ✅ Yes | dng |  |
+|SIGMA                               | SIGMA fp L                              | ✅ Yes | dng |  |
 |SONY                                | DSC-F828                                | ✅ Yes | all |  |
 |SONY                                | DSC-HX95                                | ✅ Yes | all |  |
 |SONY                                | DSC-HX99                                | ✅ Yes | all |  |
@@ -826,9 +921,11 @@
 |SONY                                | ILCE-9M2                                | ✅ Yes | all |  |
 |SONY                                | ILCE-9M3                                | ✅ Yes | all |  |
 |SONY                                | ILCE-QX1                                | ✅ Yes | all |  |
+|SONY                                | ILME-FX2                                | ✅ Yes | all |  |
 |SONY                                | ILME-FX3                                | ✅ Yes | all |  |
 |SONY                                | ILME-FX30                               | ✅ Yes | all |  |
 |SONY                                | ILME-FX3A                               | ✅ Yes | all |  |
+|SONY                                | ILX-LR1                                 | ✅ Yes | all |  |
 |SONY                                | NEX-3                                   | ✅ Yes | all |  |
 |SONY                                | NEX-3N                                  | ✅ Yes | all |  |
 |SONY                                | NEX-5                                   | ✅ Yes | all |  |
@@ -859,4 +956,5 @@
 |SONY                                | ZV-E1                                   | ✅ Yes | all |  |
 |SONY                                | ZV-E10                                  | ✅ Yes | all |  |
 |SONY                                | ZV-E10M2                                | ✅ Yes | all |  |
+|Sinar AG                            | Sinarback eVolution 75                  | ✅ Yes | all |  |
 
