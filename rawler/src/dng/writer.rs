@@ -2601,10 +2601,9 @@ mod tests {
     if !jpegxl::libjxl_available_for_tests() {
       return Ok(());
     }
-    // jxl-oxide decodes half float zeros and subnormals wrong (see JpegXLDecompressor),
-    // so only normal values are used
+    // Zero and f16 subnormals first
     let mut rawimage = synthetic_linear_f32(3);
-    rawimage.data = RawImageData::Float((1..=16 * 16 * 3).map(|i| i as f32 / 800.0).collect());
+    rawimage.data = RawImageData::Float((0..16 * 16 * 3).map(|i| if i < 8 { i as f32 * 1e-6 } else { i as f32 / 800.0 }).collect());
     let data = write_jxl(&rawimage, JxlParams::default(), DNG_VERSION_V1_7)?;
     let tags = [TiffCommonTag::BitsPerSample as u16, TiffCommonTag::SampleFormat as u16];
     assert_eq!(raw_ifd_values(&data, tags)?, [Some(16.0), Some(3.0)]);
