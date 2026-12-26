@@ -47,6 +47,9 @@ fn decode<T: SubPixel + FromBytes + IntoBytes>(
   format: impl FnOnce(&JxlBitDepth) -> std::result::Result<JxlDataFormat, String>,
 ) -> std::result::Result<Vec<T>, String> {
   let mut options = JxlDecoderOptions::default();
+  // libjxl declares 16-bit modular buffers sufficient for every lossy image without
+  // looking at the data, but decodes with 32-bit buffers itself. 16-bit buffers wrap
+  // the LF coefficients of float data far above 1.0, e.g. on the scale of the WhiteLevel.
   options.invalid_file_workarounds.disable_16bit_modular_buffers = true;
   let mut decoder = JxlDecoder::new(options);
   let mut input = src;
