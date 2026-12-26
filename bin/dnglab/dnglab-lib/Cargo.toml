@@ -2,7 +2,7 @@
 authors = ["Daniel Vogelbacher <daniel@chaospixel.com>"]
 edition = "2024"
 name = "dnglab_lib"
-version = "0.8.0"
+version = "0.9.0"
 license = "LGPL-2.1-only"
 
 

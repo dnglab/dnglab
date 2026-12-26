@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "dnglab"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dnglab_lib",
  "fern",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "dnglab-mangen"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "clap_mangen",
  "dnglab_lib",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "dnglab_lib"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "rawler"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "approx",
