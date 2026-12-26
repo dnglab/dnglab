@@ -2,6 +2,7 @@ use crate::{
   decoders::*,
   decompressors::decompress_strips_fn,
   pumps::{BitPump, BitPumpError, check_bits},
+  safeint::SafeInt,
 };
 
 pub(crate) fn decode_panasonic_v4(buf: &[u8], width: usize, height: usize, split: bool, dummy: bool) -> std::result::Result<PixU16, String> {
@@ -23,7 +24,7 @@ pub(crate) fn decode_panasonic_v4(buf: &[u8], width: usize, height: usize, split
 
       let mut sh: i32 = 0;
       for out in out.as_chunks_mut::<14>().0 {
-        let mut pred: [i32; 2] = [0, 0];
+        let mut pred = [SafeInt::new(0_i32); 2];
         let mut nonz: [i32; 2] = [0, 0];
 
         for i in 0..14 {
@@ -42,10 +43,12 @@ pub(crate) fn decode_panasonic_v4(buf: &[u8], width: usize, height: usize, split
           } else {
             nonz[i & 1] = pump.get_bits(8)? as i32;
             if nonz[i & 1] != 0 || i > 11 {
-              pred[i & 1] = (nonz[i & 1] << 4) | (pump.get_bits(4)? as i32);
+              pred[i & 1] = SafeInt::new((nonz[i & 1] << 4) | (pump.get_bits(4)? as i32));
             }
           }
-          out[i] = pred[i & 1] as u16;
+          // dcraw reports values above 4098 in the columns of the image as
+          // data error, the columns here have values up to 4597
+          out[i] = pred[i & 1].cast::<u16>().get();
         }
       }
       Ok(())

@@ -5,6 +5,7 @@ use crate::decompressors::packed::*;
 use crate::formats::ciff::*;
 use crate::pumps::BitPump;
 use crate::pumps::BitPumpJPEG;
+use crate::safeint::SafeInt;
 
 const CRW_FIRST_TREE: [[u8; 29]; 3] = [
   [
@@ -246,12 +247,12 @@ impl<'a> CrwDecoder<'a> {
     let src = file.subview_until_eof(offset as u64)?;
     let mut pump = BitPumpJPEG::new(src);
 
-    let mut carry: i32 = 0;
-    let mut base = [0_i32; 2];
+    let mut carry = SafeInt::new(0_i32);
+    let mut base = [SafeInt::new(0_i32); 2];
     let mut pnum = 0;
     for pixout in out.pixels_mut().as_chunks_mut::<64>().0 {
       // Decode a block of 64 differences
-      let mut diffbuf = [0_i32; 64];
+      let mut diffbuf = [SafeInt::new(0_i32); 64];
       let mut i: usize = 0;
       while i < 64 {
         let tbl = &htables[(i > 0) as usize];
@@ -274,25 +275,26 @@ impl<'a> CrwDecoder<'a> {
           diff -= (1 << len) - 1;
         }
         if i < 64 {
-          diffbuf[i] = diff;
+          diffbuf[i] = SafeInt::new(diff);
         }
         i += 1;
       }
-      // The sums of differences overflow for crafted data only, they wrap like
+      // The sums of differences overflow for crafted data only, they wrap
       // in release builds
-      diffbuf[0] = diffbuf[0].wrapping_add(carry);
+      diffbuf[0] += carry;
       carry = diffbuf[0];
 
       // Save those differences to 64 pixels adjusting the predictor as we go
       for i in 0..64 {
         // At the start of lines reset the predictor to 512
         if pnum % width == 0 {
-          base[0] = 512;
-          base[1] = 512;
+          base[0] = SafeInt::new(512);
+          base[1] = SafeInt::new(512);
         }
         pnum += 1;
-        base[i & 1] = base[i & 1].wrapping_add(diffbuf[i]);
-        pixout[i] = base[i & 1] as u16;
+        base[i & 1] += diffbuf[i];
+        // dcraw reports pixels with more than 10 bits as data error
+        pixout[i] = base[i & 1].cast::<u16>().assert_bits(10).get();
       }
     }
 

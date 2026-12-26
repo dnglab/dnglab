@@ -10,6 +10,7 @@ use super::{
   mdat::{Plane, Tile},
 };
 use crate::decompressors::crx::{idwt::WaveletTransform, mdat::parse_header, rice::RiceDecoder};
+use crate::safeint::SafeInt;
 use itertools::izip;
 use log::debug;
 use multiversion::multiversion;
@@ -69,7 +70,7 @@ impl<'a> PlaneLineIter<'a> {
         rounded_bits_mask: if plane.support_partial && band_id == 0 { plane.rounded_bits_mask } else { 0 },
         rounded_bits: 0,
         cur_line: 0,
-        line_buf: [vec![0; line_len], vec![0; line_len]],
+        line_buf: [vec![SafeInt::new(0); line_len], vec![SafeInt::new(0); line_len]],
         line_k: vec![0; line_len],
         line_pos: 0,
         line_len,
@@ -110,7 +111,7 @@ impl<'a> PlaneLineIter<'a> {
   }
 
   /// Decode a single line from plane
-  fn decode_plane_line(&mut self) -> Result<&[i32]> {
+  fn decode_plane_line(&mut self) -> Result<&[SafeInt<i32>]> {
     if self.next_row < self.tile.plane_height {
       let row = self.next_row;
       self.next_row += 1;
@@ -195,7 +196,7 @@ fn decode_ahead(codec: &CodecParams, tile: &Tile, plane: &Plane, params: &mut [B
 }
 
 /// A plane line is a vector if i32 values
-type PlaneLine = Vec<i32>;
+type PlaneLine = Vec<SafeInt<i32>>;
 
 /// Wrapper for PlaneLineIter
 /// Decodes a complete plane and returns it as vector of lines
@@ -261,7 +262,7 @@ impl CodecParams {
         if plane_row >= planes[0].len() {
           continue;
         }
-        let lines: [&[i32]; 4] = std::array::from_fn(|plane| planes[plane][plane_row].as_slice());
+        let lines: [&[SafeInt<i32>]; 4] = std::array::from_fn(|plane| planes[plane][plane_row].as_slice());
         if lines.iter().any(|line| line.len() != tile.plane_width) {
           return Err(CrxError::General(format!("Invalid plane line width for tile {}", tile_id)));
         }
@@ -280,8 +281,8 @@ impl CodecParams {
     debug_assert_eq!(p.line_pos, 1);
     let mut remaining = p.subband_width as u32;
     // Init coef a and c (real image pixel starts at 1)
-    p.line_buf[0][p.line_pos - 1] = 0; // is [0] because at start line_pos is 1
-    p.line_buf[1][p.line_pos - 1] = 0; // is [0] because at start line_pos is 1
+    p.line_buf[0][p.line_pos - 1] = SafeInt::new(0); // is [0] because at start line_pos is 1
+    p.line_buf[1][p.line_pos - 1] = SafeInt::new(0); // is [0] because at start line_pos is 1
     while remaining > 1 {
       //println!("remaining: {}", remaining);
       // Loop over full width of line (backwards)
@@ -299,7 +300,7 @@ impl CodecParams {
           for _ in 0..n_syms {
             // For the first line, run-length coding uses only the symbol
             // value 0, so we can fill the line buffer and K buffer with 0.
-            p.line_buf[1][p.line_pos] = 0;
+            p.line_buf[1][p.line_pos] = SafeInt::new(0);
             p.line_k[p.line_pos - 1] = 0;
             p.line_pos += 1;
           }
@@ -325,7 +326,7 @@ impl CodecParams {
       p.line_pos += 1;
     }
     debug_assert!(p.line_pos < p.line_buf[1].len());
-    p.line_buf[1][p.line_pos] = 0;
+    p.line_buf[1][p.line_pos] = SafeInt::new(0);
     Ok(())
   }
 
@@ -357,7 +358,7 @@ impl CodecParams {
           for _ in 0..n_syms {
             // For the first line, run-length coding uses only the symbol
             // value 0, so we can fill the line buffer and K buffer with 0.
-            p.line_buf[1][p.line_pos] = 0;
+            p.line_buf[1][p.line_pos] = SafeInt::new(0);
             p.line_k[p.line_pos - 1] = 0;
             p.line_pos += 1;
           }
@@ -408,7 +409,7 @@ impl CodecParams {
     debug_assert_eq!(p.line_pos, 1);
     let mut remaining = p.subband_width as u32;
     // Init coeff a (real image pixel starts at 1)
-    p.line_buf[1][p.line_pos - 1] = 0; // is is [0] because at start line_pos is 1
+    p.line_buf[1][p.line_pos - 1] = SafeInt::new(0); // is is [0] because at start line_pos is 1
     while remaining > 1 {
       // Loop over full width of line (backwards)
       if p.coeff_a() != 0 {
@@ -426,7 +427,7 @@ impl CodecParams {
             break;
           }
         } // if bitstream == 1
-        p.line_buf[1][p.line_pos] = 0;
+        p.line_buf[1][p.line_pos] = SafeInt::new(0);
       }
       let bit_code = p.rice.adaptive_rice_decode(true, PREDICT_K_ESCAPE, PREDICT_K_ESCBITS, PREDICT_K_MAX)?;
       p.line_buf[1][p.line_pos] += error_code_signed(bit_code);
@@ -459,7 +460,7 @@ impl CodecParams {
     p.line_buf[1][p.line_pos - 1] = p.coeff_b();
     // Loop over full width of line (backwards)
     while remaining > 1 {
-      let mut x = 0;
+      let mut x = SafeInt::new(0);
       //  c b d
       //  a x n
       // Median Edge Detection to predict pixel x. Described in patent US2016/0323602 and T.87
@@ -487,8 +488,8 @@ impl CodecParams {
         p.line_buf[1][p.line_pos] = x + error_code_signed(bit_code);
         // for not end of the line - use one symbol ahead to estimate next K
         if remaining > 1 {
-          let delta: i32 = (p.coeff_d() - p.coeff_b()) << 1;
-          bit_code = (bit_code + delta.unsigned_abs()) >> 1;
+          let delta = (p.coeff_d() - p.coeff_b()) << 1;
+          bit_code = ((bit_code + delta.unsigned_abs()) >> 1).get();
         }
         p.rice.update_k_param(bit_code, PREDICT_K_MAX);
         p.line_pos += 1;
@@ -524,7 +525,7 @@ impl CodecParams {
       } else {
         code = -((p.coeff_b() - p.coeff_d() + p.rounded_bits_mask) >> p.rounded_bits);
       }
-      p.rice.update_k_param((bit_code + 2 * code.unsigned_abs()) >> 1, PREDICT_K_MAX);
+      p.rice.update_k_param(((bit_code + 2 * code.unsigned_abs()) >> 1).get(), PREDICT_K_MAX);
     } else {
       p.rice.update_k_param(bit_code, PREDICT_K_MAX);
     }
@@ -539,7 +540,7 @@ impl CodecParams {
     debug_assert_eq!(p.line_pos, 1);
     let mut remaining = p.subband_width as u32;
     // Init coeff a (real image pixel starts at 1)
-    p.line_buf[1][p.line_pos - 1] = 0; // is is [0] because at start line_pos is 1
+    p.line_buf[1][p.line_pos - 1] = SafeInt::new(0); // is is [0] because at start line_pos is 1
     while remaining > 1 {
       // Loop over full width of line (backwards)
       if p.coeff_a().abs() > p.rounded_bits_mask {
@@ -557,7 +558,7 @@ impl CodecParams {
             break;
           }
         } // if bitstream == 1
-        p.line_buf[1][p.line_pos] = 0;
+        p.line_buf[1][p.line_pos] = SafeInt::new(0);
       }
       let bit_code = p.rice.adaptive_rice_decode(true, PREDICT_K_ESCAPE, PREDICT_K_ESCBITS, PREDICT_K_MAX)?;
       let code = error_code_signed(bit_code);
@@ -719,14 +720,14 @@ pub(super) fn constrain(value: i32, min: i32, max: i32) -> i32 {
 /// signed integer value.
 /// For this, the sign bit is inverted and XOR with
 /// the shifted integer value.
-pub(super) fn error_code_signed(bit_code: u32) -> i32 {
-  -((bit_code & 1) as i32) ^ (bit_code >> 1) as i32
+pub(super) fn error_code_signed(bit_code: u32) -> SafeInt<i32> {
+  SafeInt::new(-((bit_code & 1) as i32) ^ (bit_code >> 1) as i32)
 }
 
 /// Median Edge Detection
 /// [0053] Obtains a predictive value p of the coefficient by using
 /// MED prediction, thereby performing predictive coding.
-pub(super) fn med(a: i32, b: i32, c: i32) -> i32 {
+pub(super) fn med(a: SafeInt<i32>, b: SafeInt<i32>, c: SafeInt<i32>) -> SafeInt<i32> {
   if c >= std::cmp::max(a, b) {
     std::cmp::min(a, b)
   } else if c <= std::cmp::min(a, b) {
@@ -754,7 +755,7 @@ impl CodecParams {
   /// Results from decode_line() are signed 32 bit integers.
   /// By using a median and max value, these are converted
   /// to unsigned 16 bit integers.
-  fn convert_cfa_line(&self, lines: [&[i32]; 4], row_shift: usize, cfa_row: &mut [u16]) -> Result<()> {
+  fn convert_cfa_line(&self, lines: [&[SafeInt<i32>]; 4], row_shift: usize, cfa_row: &mut [u16]) -> Result<()> {
     cfa_line_from_planes(self, lines, row_shift, cfa_row)
   }
 }
@@ -765,7 +766,7 @@ impl CodecParams {
 /// values, which AVX2 does with 8 lanes and AVX-512 with 16, both without
 /// emulation.
 #[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86+sse", "aarch64+neon"))]
-fn cfa_line_from_planes(codec: &CodecParams, lines: [&[i32]; 4], row_shift: usize, cfa_row: &mut [u16]) -> Result<()> {
+fn cfa_line_from_planes(codec: &CodecParams, lines: [&[SafeInt<i32>]; 4], row_shift: usize, cfa_row: &mut [u16]) -> Result<()> {
   let [l0, l1, l2, l3] = lines;
   let pixels = izip!(cfa_row.as_chunks_mut::<2>().0, l0, l1, l2, l3);
 
@@ -774,29 +775,29 @@ fn cfa_line_from_planes(codec: &CodecParams, lines: [&[i32]; 4], row_shift: usiz
       let median: i32 = 1 << (codec.median_bits - 1);
       let max_val: i32 = (1 << codec.median_bits) - 1;
 
-      for (cfa, v0, v1, v2, v3) in pixels {
+      for (cfa, &v0, &v1, &v2, &v3) in pixels {
         let (left, right) = if row_shift == 0 { (v0, v1) } else { (v2, v3) };
-        cfa[0] = constrain(median + left, 0, max_val) as u16;
-        cfa[1] = constrain(median + right, 0, max_val) as u16;
+        cfa[0] = constrain((median + left).get(), 0, max_val) as u16;
+        cfa[1] = constrain((median + right).get(), 0, max_val) as u16;
       }
     }
     3 => {
       let median: i32 = 1 << (codec.median_bits - 1) << 10;
       let max_val: i32 = (1 << codec.median_bits) - 1;
 
-      for (cfa, v0, v1, v2, v3) in pixels {
-        let mut gr: i32 = median + (v0 << 10) - 168 * v1 - 585 * v3;
+      for (cfa, &v0, &v1, &v2, &v3) in pixels {
+        let mut gr = median + (v0 << 10) - 168 * v1 - 585 * v3;
         if gr < 0 {
           gr = -(((gr.abs() + 512) >> 9) & !1);
         } else {
           gr = ((gr.abs() + 512) >> 9) & !1;
         }
         if row_shift == 0 {
-          cfa[0] = constrain((median + (v0 << 10) + 1510 * v3 + 512) >> 10, 0, max_val) as u16;
-          cfa[1] = constrain((v2 + gr + 1) >> 1, 0, max_val) as u16;
+          cfa[0] = constrain(((median + (v0 << 10) + 1510 * v3 + 512) >> 10).get(), 0, max_val) as u16;
+          cfa[1] = constrain(((v2 + gr + 1) >> 1).get(), 0, max_val) as u16;
         } else {
-          cfa[0] = constrain((gr - v2 + 1) >> 1, 0, max_val) as u16;
-          cfa[1] = constrain((median + (v0 << 10) + 1927 * v1 + 512) >> 10, 0, max_val) as u16;
+          cfa[0] = constrain(((gr - v2 + 1) >> 1).get(), 0, max_val) as u16;
+          cfa[1] = constrain(((median + (v0 << 10) + 1927 * v1 + 512) >> 10).get(), 0, max_val) as u16;
         }
       }
     }

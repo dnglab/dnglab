@@ -28,6 +28,7 @@ use crate::pumps::BitPumpError;
 use crate::pumps::BitPumpMSB;
 use crate::pumps::BitPumpMSB32;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
@@ -239,7 +240,7 @@ impl<'a> SrwDecoder<'a> {
 
         // First decode even pixels. The bits of pixels outside the image
         // are read, but there is no point in decoding them. The differences
-        // of crafted data overflow, they wrap around.
+        // of crafted data overflow, they wrap around in release builds.
         for c in (0..16).step_by(2) {
           let l = len[c >> 3];
           let adj = pump.get_ibits_sextended(l)?;
@@ -253,7 +254,7 @@ impl<'a> SrwDecoder<'a> {
               // Left to right prediction
               out[img + col - 2]
             };
-            out[img + col + c] = (predictor as i32).wrapping_add(adj) as u16;
+            out[img + col + c] = (SafeInt::new(predictor as i32) + adj).cast::<u16>().get();
           }
         }
         // Now decode odd pixels
@@ -270,7 +271,7 @@ impl<'a> SrwDecoder<'a> {
               // Left to right prediction
               out[img + col - 1]
             };
-            out[img + col + c] = (predictor as i32).wrapping_add(adj) as u16;
+            out[img + col + c] = (SafeInt::new(predictor as i32) + adj).cast::<u16>().get();
           }
         }
       }
@@ -334,20 +335,21 @@ impl<'a> SrwDecoder<'a> {
       }
     }
 
-    let mut vpred: [[i32; 2]; 2] = [[0, 0], [0, 0]];
-    let mut hpred: [i32; 2] = [0, 0];
+    let mut vpred = [[SafeInt::new(0_i32); 2]; 2];
+    let mut hpred = [SafeInt::new(0_i32); 2];
     let mut pump = BitPumpMSB::new(buf);
     for row in 0..height {
       for col in 0..width {
         let diff = SrwDecoder::srw2_diff(&mut pump, &tbl)?;
-        // The predictions of crafted data overflow, they wrap around
+        // The predictions of crafted data overflow, they wrap around in
+        // release builds
         if col < 2 {
-          vpred[row & 1][col] = vpred[row & 1][col].wrapping_add(diff);
+          vpred[row & 1][col] += diff;
           hpred[col] = vpred[row & 1][col];
         } else {
-          hpred[col & 1] = hpred[col & 1].wrapping_add(diff);
+          hpred[col & 1] += diff;
         }
-        out[row * width + col] = hpred[col & 1] as u16;
+        out[row * width + col] = hpred[col & 1].cast::<u16>().get();
       }
     }
 
@@ -436,7 +438,7 @@ impl<'a> SrwDecoder<'a> {
       // Initialize the motion and diff modes at the start of the line
       let mut motion: usize = 7;
       // By default we are not scaling values at all
-      let mut scale: i32 = 0;
+      let mut scale = SafeInt::new(0_i32);
       let mut diff_bits_mode: [[u32; 2]; 3] = [[0; 2]; 3];
       for i in 0..3 {
         let init: u32 = if row < 2 { 7 } else { 4 };
@@ -449,7 +451,11 @@ impl<'a> SrwDecoder<'a> {
         scale = if (optflags & OPT_QP) == 0 && (col & 63) == 0 {
           let scalevals: [i32; 3] = [0, -2, 2];
           let i = pump.get_bits(2)? as usize;
-          if i < 3 { scale.wrapping_add(scalevals[i]) } else { pump.get_bits(12)? as i32 }
+          if i < 3 {
+            scale + scalevals[i]
+          } else {
+            SafeInt::new(pump.get_bits(12)? as i32)
+          }
         } else {
           scale // Keep value from previous iteration
         };
@@ -531,9 +537,9 @@ impl<'a> SrwDecoder<'a> {
         // Actually read the differences and write them to the pixels
         for i in 0..16 {
           let len = diff_bits[i >> 2];
-          let mut diff = pump.get_ibits_sextended(len)?;
           // The scale of crafted data grows over many columns, it wraps around
-          diff = diff.wrapping_mul(scale.wrapping_mul(2).wrapping_add(1)).wrapping_add(scale);
+          // in release builds
+          let diff = SafeInt::new(pump.get_ibits_sextended(len)?) * (scale * 2 + 1) + scale;
 
           // Apply the diff to pixels 0 2 4 6 8 10 12 14 1 3 5 7 9 11 13 15
           let pos = if row % 2 != 0 {
@@ -542,7 +548,7 @@ impl<'a> SrwDecoder<'a> {
             ((i & 0x7) << 1) + (i >> 3)
           } + img
             + col;
-          out[pos] = clampbits((out[pos] as i32).wrapping_add(diff), bit_depth);
+          out[pos] = clampbits((out[pos] as i32 + diff).get(), bit_depth);
         }
       }
     }
@@ -655,8 +661,11 @@ mod tests {
   #[test]
   fn srw1_of_narrow_images_and_odd_heights() {
     // Upward prediction with the maximum difference lengths for an image
-    // narrower than a group of 16 pixels
-    let _ = SrwDecoder::decode_srw1(&[0xff; 256], &[0; 4], 8, 1, false);
+    // narrower than a group of 16 pixels. With SafeInt checks, the values
+    // that don't fit into u16 panic.
+    if !crate::safeint::CHECKS {
+      let _ = SrwDecoder::decode_srw1(&[0xff; 256], &[0; 4], 8, 1, false);
+    }
     // An odd height has no row to swap the last one with
     assert!(SrwDecoder::decode_srw1(&[0; 256], &[0; 12], 16, 3, false).is_ok());
   }

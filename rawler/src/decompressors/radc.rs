@@ -15,6 +15,7 @@ use crate::pixarray::PixU16;
 use crate::pumps::BitPump;
 use crate::pumps::BitPumpError;
 use crate::pumps::BitPumpMSB;
+use crate::safeint::SafeInt;
 
 #[rustfmt::skip]
 const HUFF_INIT: [(u8, i8); 130] = [
@@ -88,7 +89,9 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
 
   let mut last: [i16; 3] = [16, 16, 16];
   let mut mul: [i16; 3];
-  let mut buf: [[[i16; 386]; 3]; 3] = [[[2048; 386]; 3]; 3];
+  // The buffer and the pixels are short and ushort in dcraw, values that
+  // don't fit into them are truncated there
+  let mut buf: [[[SafeInt<i16>; 386]; 3]; 3] = [[[SafeInt::new(2048); 386]; 3]; 3];
 
   let tbl = {
     const PT: [(usize, f32); 6] = [(0, 0.0), (1280, 1344.0), (2320, 3616.0), (3328, 8000.0), (4095, 16383.0), (65535, 16383.0)];
@@ -108,25 +111,29 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
     mul = [pump.get_bits(6)? as i16, pump.get_bits(6)? as i16, pump.get_bits(6)? as i16];
 
     for c in 0..3 {
-      let predictor = |buf: &[[[i16; 386]; 3]; 3], x: usize, y: usize| -> i16 {
+      let predictor = |buf: &[[[SafeInt<i16>; 386]; 3]; 3], x: usize, y: usize| -> SafeInt<i16> {
         (if c > 0 {
-          (buf[c][y - 1][x] as i32 + buf[c][y][x + 1] as i32) / 2
+          (buf[c][y - 1][x].cast::<i32>() + buf[c][y][x + 1].cast::<i32>()) / 2
         } else {
-          (buf[c][y - 1][x + 1] as i32 + 2 * buf[c][y - 1][x] as i32 + buf[c][y][x + 1] as i32) / 4
-        }) as i16
+          (buf[c][y - 1][x + 1].cast::<i32>() + 2 * buf[c][y - 1][x].cast::<i32>() + buf[c][y][x + 1].cast::<i32>()) / 4
+        })
+        .cast::<i16>()
       };
 
       let mut val: i32 = ((0x1000000 / (last[c] as i32) + 0x7ff) >> 12) * mul[c] as i32;
       let s = if val > 65564 { 10 } else { 12 };
       let x: i32 = (1 << (s - 1)) - 1;
       val <<= 12 - s;
-      buf[c].as_flattened_mut().iter_mut().for_each(|i| *i = ((*i as i32 * val + x) >> s) as i16);
+      buf[c]
+        .as_flattened_mut()
+        .iter_mut()
+        .for_each(|i| *i = ((i.cast::<i32>() * val + x) >> s).cast::<i16>());
       last[c] = mul[c];
 
       let max = if c == 0 { 1 } else { 0 };
       for r in 0..=max {
-        buf[c][1][width / 2] = mul[c] << 7;
-        buf[c][2][width / 2] = mul[c] << 7;
+        buf[c][1][width / 2] = SafeInt::new(mul[c]) << 7;
+        buf[c][2][width / 2] = SafeInt::new(mul[c]) << 7;
 
         let mut tree = 1;
         let mut col = width / 2;
@@ -137,14 +144,14 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
             if tree == 8 {
               for y in 1..3 {
                 for x in (col..=(col + 1)).rev() {
-                  buf[c][y][x] = (dec.huff_decode(&mut pump, 18)? as u8) as i16 * mul[c];
+                  buf[c][y][x] = SafeInt::new((dec.huff_decode(&mut pump, 18)? as u8) as i16) * mul[c];
                   assert!(buf[c][y][x] >= 0);
                 }
               }
             } else {
               for y in 1..3 {
                 for x in (col..=(col + 1)).rev() {
-                  buf[c][y][x] = dec.huff_decode(&mut pump, tree + 10)? as i16 * 16 + predictor(&buf, x, y);
+                  buf[c][y][x] = SafeInt::new(dec.huff_decode(&mut pump, tree + 10)? as i16) * 16 + predictor(&buf, x, y);
                 }
               }
             }
@@ -161,10 +168,10 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
                     }
                   }
                   if rep & 1 > 0 {
-                    let step = dec.huff_decode(&mut pump, 10)? << 4;
+                    let step = SafeInt::new(dec.huff_decode(&mut pump, 10)?) << 4;
                     for y in 1..3 {
                       for x in (col..=(col + 1)).rev() {
-                        buf[c][y][x] += step as i16;
+                        buf[c][y][x] += step.cast::<i16>();
                       }
                     }
                   }
@@ -178,12 +185,12 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
         }
         for y in 0..2 {
           for x in 0..(width / 2) {
-            let val = ((buf[c][y + 1][x] as i32) << 4) / mul[c] as i32;
-            let val = if val < 0 { 0 } else { val };
+            let val = (buf[c][y + 1][x].cast::<i32>() << 4) / mul[c] as i32;
+            let val = if val < 0 { SafeInt::new(0) } else { val }.cast::<u16>().get();
             if c > 0 {
-              *out.at_mut(row + y * 2 + c - 1, x * 2 + 2 - c) = val as u16;
+              *out.at_mut(row + y * 2 + c - 1, x * 2 + 2 - c) = val;
             } else {
-              *out.at_mut(row + r * 2 + y, x * 2 + y) = val as u16;
+              *out.at_mut(row + r * 2 + y, x * 2 + y) = val;
             }
           }
         }
@@ -204,11 +211,11 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
         if ((x + y) & 1) > 0 {
           let r = if x > 0 { x - 1 } else { x + 1 };
           let s = if x + 1 < width { x + 1 } else { x - 1 };
-          let val = (*out.at(y, x) as i32 - 2048) * 2 + ((*out.at(y, r) as i32 + *out.at(y, s) as i32) / 2);
+          let val = (SafeInt::new(*out.at(y, x) as i32) - 2048) * 2 + ((*out.at(y, r) as i32 + *out.at(y, s) as i32) / 2);
           if val < 0 {
             *out.at_mut(y, x) = 0;
           } else {
-            *out.at_mut(y, x) = val as u16;
+            *out.at_mut(y, x) = val.cast::<u16>().get();
           }
         }
       }

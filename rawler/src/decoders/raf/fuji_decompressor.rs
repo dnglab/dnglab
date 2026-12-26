@@ -19,6 +19,7 @@ use crate::{
   imgop::{Dim2, Point, Rect},
   pixarray::{DisjointRegionMut, ImageRegionMut, PixU16},
   pumps::{BitPump, BitPumpError, BitPumpMSB, ByteStream, ByteStreamError},
+  safeint::SafeInt,
 };
 
 /// A single gradient with two points
@@ -1027,15 +1028,15 @@ fn fuji_decode_sample_even(
   // Determine gradient
   let grad = qtable.lookup_gradient(params, rb - rf, rc - rb);
 
-  let mut interp_val = if diff_rc_rb > diff_rf_rb && diff_rc_rb > diff_rd_rb {
+  let mut interp_val = SafeInt::new(if diff_rc_rb > diff_rf_rb && diff_rc_rb > diff_rd_rb {
     rf + rd + 2 * rb
   } else if diff_rd_rb > diff_rc_rb && diff_rd_rb > diff_rf_rb {
     rf + rc + 2 * rb
   } else {
     rd + rc + 2 * rb
-  };
+  });
 
-  let code = read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable)?;
+  let code = SafeInt::new(read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable)?);
 
   // Adjustments specific to even positions
   if grad < 0 {
@@ -1050,6 +1051,9 @@ fn fuji_decode_sample_even(
   } else if interp_val > qtable.q_base as i32 + params.max_value {
     interp_val -= (qtable.total_values * (2 * qtable.q_base + 1)) as i32;
   }
+  // The values of valid data are less than one period out of range, they are
+  // samples with an error of up to q_base
+  let interp_val = interp_val.assert_range(-qtable.q_base..=qtable.q_base + params.max_value).get();
 
   if interp_val >= 0 {
     linebuf[line][1 + *pos] = interp_val.min(params.max_value) as u16
@@ -1097,13 +1101,13 @@ fn fuji_decode_sample_odd(
   // Determine gradient
   let grad = qtable.lookup_gradient(params, rb - rc, rc - ra);
 
-  let mut interp_val = if (rb > rc && rb > rd) || (rb < rc && rb < rd) {
+  let mut interp_val = SafeInt::new(if (rb > rc && rb > rd) || (rb < rc && rb < rd) {
     (rg + ra + 2 * rb) >> 2
   } else {
     (ra + rg) >> 1
-  };
+  });
 
-  let code = read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable)?;
+  let code = SafeInt::new(read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable)?);
 
   // Adjustments specific to odd positions
   if grad < 0 {
@@ -1118,6 +1122,9 @@ fn fuji_decode_sample_odd(
   } else if interp_val > qtable.q_base as i32 + params.max_value {
     interp_val -= (qtable.total_values * (2 * qtable.q_base + 1)) as i32;
   }
+  // The values of valid data are less than one period out of range, they are
+  // samples with an error of up to q_base
+  let interp_val = interp_val.assert_range(-qtable.q_base..=qtable.q_base + params.max_value).get();
 
   if interp_val >= 0 {
     linebuf[line][1 + *pos] = interp_val.min(params.max_value) as u16

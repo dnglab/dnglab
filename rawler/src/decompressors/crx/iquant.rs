@@ -11,6 +11,7 @@ use super::{
   mdat::{Subband, Tile},
 };
 use crate::decompressors::crx::{decoder::error_code_signed, rice::RiceDecoder};
+use crate::safeint::SafeInt;
 use log::warn;
 
 /// QStep table for QP [0,1,2,3,4,5]
@@ -43,7 +44,7 @@ impl CodecParams {
   pub(super) fn update_q_param(_band: &Subband, param: &mut BandParam) -> Result<()> {
     warn!("Untested routine, please send in a sample file");
     let bit_code = param.rice.adaptive_rice_decode(true, 23, 8, 0)?;
-    param.q_param = ((param.q_param as i32) + error_code_signed(bit_code)) as u32;
+    param.q_param = ((param.q_param as i32) + error_code_signed(bit_code)).get() as u32;
     if param.rice.k() > 7 {
       Err(CrxError::General(format!(
         "Overflow while updating Q parameter: K is out of range: {}",
@@ -55,7 +56,7 @@ impl CodecParams {
   }
 
   /// Decode line with inverse quantization
-  pub(super) fn decode_line_with_iquantization(&self, band: &Subband, param: &mut BandParam, q_step: Option<&QStep>) -> super::Result<Vec<i32>> {
+  pub(super) fn decode_line_with_iquantization(&self, band: &Subband, param: &mut BandParam, q_step: Option<&QStep>) -> super::Result<Vec<SafeInt<i32>>> {
     match param.decoded_ahead.pop_front() {
       Some(line) => line,
       None => self.decode_next_line(band, param, q_step),
@@ -63,7 +64,7 @@ impl CodecParams {
   }
 
   /// Entropy decode and inverse quantize the next line of the subband bitstream
-  pub(super) fn decode_next_line(&self, band: &Subband, param: &mut BandParam, q_step: Option<&QStep>) -> super::Result<Vec<i32>> {
+  pub(super) fn decode_next_line(&self, band: &Subband, param: &mut BandParam, q_step: Option<&QStep>) -> super::Result<Vec<SafeInt<i32>>> {
     if band.data_size == 0 {
       return Ok(Vec::new());
     }
@@ -261,7 +262,7 @@ impl Tile {
             for _ in (0..qp_width).rev() {
               let x = line_buf[1][line_pos - 1]; // x = a
               let qp = rice.adaptive_rice_decode(true, 23, 8, 7)?;
-              line_buf[1][line_pos] = x + error_code_signed(qp);
+              line_buf[1][line_pos] = (x + error_code_signed(qp)).get();
               line_pos += 1;
             }
             line_buf[1][line_pos] = line_buf[1][line_pos - 1] + 1;
@@ -277,7 +278,7 @@ impl Tile {
               let d = line_buf[0][line_pos + 1];
               let x = Self::predict_qp_symbol(a, b, delta_h, c - a);
               let qp = rice.adaptive_rice_decode(false, 23, 8, 0)?;
-              line_buf[1][line_pos] = x + error_code_signed(qp);
+              line_buf[1][line_pos] = (x + error_code_signed(qp)).get();
               if width > 0 {
                 delta_h = d - b;
                 rice.update_k_param((qp + 2 * delta_h.unsigned_abs()) >> 1, 7);

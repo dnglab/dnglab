@@ -136,6 +136,7 @@ pub mod pumps;
 pub mod rawdb;
 pub mod rawimage;
 pub mod rawsource;
+pub mod safeint;
 pub mod tags;
 pub mod tiles;
 

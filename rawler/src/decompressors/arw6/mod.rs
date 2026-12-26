@@ -20,6 +20,7 @@ use crate::alloc_image_ok;
 use crate::bits::clampbits;
 use crate::imgop::{Dim2, Point, Rect};
 use crate::pixarray::{DisjointRegionMut, ImageRegionMut, PixU16};
+use crate::safeint::SafeInt;
 
 use bitstream::decode_component;
 use container::{Region, TileRecord};
@@ -36,21 +37,25 @@ type BitPump<'a> = BitReader<Cursor<&'a [u8]>, bitstream_io::BigEndian>;
 struct Plane {
   pub w: usize,
   pub h: usize,
-  pub data: Vec<i32>,
+  pub data: Vec<SafeInt<i32>>,
 }
 
 impl Plane {
   pub fn new(w: usize, h: usize) -> Self {
-    Self { w, h, data: vec![0; w * h] }
+    Self {
+      w,
+      h,
+      data: vec![SafeInt::new(0); w * h],
+    }
   }
 
   #[inline(always)]
-  pub fn row(&self, r: usize) -> &[i32] {
+  pub fn row(&self, r: usize) -> &[SafeInt<i32>] {
     &self.data[r * self.w..(r + 1) * self.w]
   }
 
   #[inline(always)]
-  pub fn row_mut(&mut self, r: usize) -> &mut [i32] {
+  pub fn row_mut(&mut self, r: usize) -> &mut [SafeInt<i32>] {
     let w = self.w;
     &mut self.data[r * w..(r + 1) * w]
   }
@@ -201,14 +206,14 @@ fn assemble_tile_into(
     let row_even = &mut row_even[..full_w];
     let row_odd = &mut row_odd[..full_w];
     for i in 0..w {
-      let g0 = clampbits(g_row[2 * i] + mid_value, CODEC_BIT_DEPTH); // lower-left diagonal
-      let g1 = clampbits(g_row[2 * i + 1] + mid_value, CODEC_BIT_DEPTH); // upper-right diagonal
+      let g0 = clampbits((g_row[2 * i] + mid_value).get(), CODEC_BIT_DEPTH); // lower-left diagonal
+      let g1 = clampbits((g_row[2 * i + 1] + mid_value).get(), CODEC_BIT_DEPTH); // upper-right diagonal
       row_odd[2 * i] = delinearize(g0);
       row_even[2 * i + 1] = delinearize(g1);
       // mean of the cell's two greens (shared by its R and B)
       let green_mean = (g0 as i32 + g1 as i32) >> 1;
-      row_even[2 * i] = delinearize(clampbits(green_mean + 2 * cr_row[i], CODEC_BIT_DEPTH));
-      row_odd[2 * i + 1] = delinearize(clampbits(green_mean + 2 * cb_row[i], CODEC_BIT_DEPTH));
+      row_even[2 * i] = delinearize(clampbits((green_mean + 2 * cr_row[i]).get(), CODEC_BIT_DEPTH));
+      row_odd[2 * i + 1] = delinearize(clampbits((green_mean + 2 * cb_row[i]).get(), CODEC_BIT_DEPTH));
     }
   }
   Ok(())

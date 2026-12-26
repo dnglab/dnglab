@@ -7,6 +7,10 @@ members = [
 ]
 resolver = "2"
 
+[workspace.lints.rust]
+# cargo-fuzz builds with --cfg fuzzing
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [workspace.lints.clippy]
 unwrap_used = "warn"
 collapsible_if = "allow"

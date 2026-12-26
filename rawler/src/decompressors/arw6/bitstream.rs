@@ -10,6 +10,7 @@ use bitstream_io::BitRead;
 
 use crate::Result;
 use crate::bits::log2ceil;
+use crate::safeint::SafeInt;
 
 use super::BitPump;
 use super::Plane;
@@ -63,10 +64,11 @@ fn update_k(reader: &mut BitPump<'_>, k: u32) -> Result<u32> {
 /// Each coefficient is a k-bit absolute value; then k is updated (unless this
 /// is the line's last group), then one sign bit per non-zero coefficient is
 /// read.
-fn decode_group(reader: &mut BitPump<'_>, k: u32, not_last: bool, out: &mut [i32]) -> Result<u32> {
+fn decode_group(reader: &mut BitPump<'_>, k: u32, not_last: bool, out: &mut [SafeInt<i32>]) -> Result<u32> {
   debug_assert!(k > 0);
   for value in out.iter_mut() {
-    *value = reader.read_var::<u32>(k)? as i32;
+    // Values of 32 bits don't fit into i32
+    *value = SafeInt::new(reader.read_var::<u32>(k)?).cast::<i32>();
   }
   let new_k = if not_last { update_k(reader, k)? } else { k };
   for value in out.iter_mut() {
@@ -81,10 +83,10 @@ fn decode_group(reader: &mut BitPump<'_>, k: u32, not_last: bool, out: &mut [i32
 /// `out` (whose length must be a multiple of [`GROUP_SIZE`]). `k` is stored
 /// first. While k==0 the line is coded as runs of all-zero groups; otherwise
 /// each group is decode_group coded.
-fn decode_line(reader: &mut BitPump<'_>, out: &mut [i32]) -> Result<()> {
+fn decode_line(reader: &mut BitPump<'_>, out: &mut [SafeInt<i32>]) -> Result<()> {
   debug_assert!(out.len().is_multiple_of(GROUP_SIZE));
   let groups = out.len() / GROUP_SIZE;
-  out.fill(0);
+  out.fill(SafeInt::new(0));
   let mut k = update_k(reader, 0)?;
   let mut group_i = 0;
   while group_i < groups {
@@ -133,7 +135,7 @@ pub(super) fn decode_component(data: &[u8], width: usize, rows_per_chunk: usize,
   // One dense plane per orientation.
   let mut orient: Vec<Plane> = orientations.iter().map(|span| Plane::new(width, span.bottom - span.top)).collect();
   // Work buffer.
-  let mut out = vec![0i32; GROUP_SIZE * groups];
+  let mut out = vec![SafeInt::new(0_i32); GROUP_SIZE * groups];
   let mut offset = 0;
   for (chunk_i, chunk) in chunks.iter().enumerate() {
     if chunk.length == 0 {

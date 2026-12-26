@@ -40,6 +40,7 @@ use crate::pumps::ByteStream;
 use crate::rawimage::CFAConfig;
 use crate::rawimage::RawPhotometricInterpretation;
 use crate::rawsource::RawSource;
+use crate::safeint::SafeInt;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 use std::sync::Arc;
@@ -368,24 +369,25 @@ impl<'a> PefDecoder<'a> {
     htable.initialize().map_err(RawlerError::decoder_failed)?;
 
     let mut pump = BitPumpMSB::new(src);
-    let mut pred_up1: [i32; 2] = [0, 0];
-    let mut pred_up2: [i32; 2] = [0, 0];
-    let mut pred_left1: i32;
-    let mut pred_left2: i32;
+    let mut pred_up1 = [SafeInt::new(0_i32); 2];
+    let mut pred_up2 = [SafeInt::new(0_i32); 2];
+    let mut pred_left1: SafeInt<i32>;
+    let mut pred_left2: SafeInt<i32>;
 
-    // The predictions of crafted data wrap around, only the low 16 bits are stored
+    // The predictions of crafted data wrap around in release builds, only the
+    // low 16 bits are stored
     for row in 0..height {
-      pred_up1[row & 1] = pred_up1[row & 1].wrapping_add(htable.huff_decode(&mut pump)?);
-      pred_up2[row & 1] = pred_up2[row & 1].wrapping_add(htable.huff_decode(&mut pump)?);
+      pred_up1[row & 1] += htable.huff_decode(&mut pump)?;
+      pred_up2[row & 1] += htable.huff_decode(&mut pump)?;
       pred_left1 = pred_up1[row & 1];
       pred_left2 = pred_up2[row & 1];
-      out[row * width + 0] = pred_left1 as u16;
-      out[row * width + 1] = pred_left2 as u16;
+      out[row * width + 0] = pred_left1.cast::<u16>().get();
+      out[row * width + 1] = pred_left2.cast::<u16>().get();
       for col in (2..width).step_by(2) {
-        pred_left1 = pred_left1.wrapping_add(htable.huff_decode(&mut pump)?);
-        pred_left2 = pred_left2.wrapping_add(htable.huff_decode(&mut pump)?);
-        out[row * width + col + 0] = pred_left1 as u16;
-        out[row * width + col + 1] = pred_left2 as u16;
+        pred_left1 += htable.huff_decode(&mut pump)?;
+        pred_left2 += htable.huff_decode(&mut pump)?;
+        out[row * width + col + 0] = pred_left1.cast::<u16>().get();
+        out[row * width + col + 1] = pred_left2.cast::<u16>().get();
       }
     }
     Ok(out)

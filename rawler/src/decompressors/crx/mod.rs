@@ -33,6 +33,7 @@
 use self::{mdat::Tile, rice::RiceDecoder};
 use crate::formats::bmff::ext_cr3::cmp1::Cmp1Box;
 use crate::pumps::{BitPumpError, BitPumpMSB};
+use crate::safeint::SafeInt;
 use log::debug;
 use std::collections::VecDeque;
 use thiserror::Error;
@@ -356,7 +357,7 @@ struct BandParam<'mdat> {
   cur_line: usize,
   /// Two lines to decode current line [1] and lookup into prev line [0]
   /// After each line iteration, the two items are just swapped.
-  line_buf: [Vec<i32>; 2],
+  line_buf: [Vec<SafeInt<i32>>; 2],
   /// Previous K values for Golomb-Rice adaptive decoding
   /// This buffer is only used for non-LL bands
   line_k: Vec<u32>,
@@ -377,46 +378,46 @@ struct BandParam<'mdat> {
   /// Rice decoder, provides bit access to the MDAT stream
   rice: RiceDecoder<'mdat>,
   /// Lines decoded ahead of the inverse wavelet transform
-  decoded_ahead: VecDeque<Result<Vec<i32>>>,
+  decoded_ahead: VecDeque<Result<Vec<SafeInt<i32>>>>,
 }
 
 impl<'mdat> BandParam<'mdat> {
   /// Get coefficent `a` from line buffer
   ///  c b d  (buf 0)
   ///  a x n  (buf 1)
-  fn coeff_a(&self) -> i32 {
+  fn coeff_a(&self) -> SafeInt<i32> {
     self.line_buf[1][self.line_pos - 1]
   }
 
   /// Get coefficent `b` from line buffer
   ///  c b d  (buf 0)
   ///  a x n  (buf 1)
-  fn coeff_b(&self) -> i32 {
+  fn coeff_b(&self) -> SafeInt<i32> {
     self.line_buf[0][self.line_pos]
   }
 
   /// Get coefficent `c` from line buffer
   ///  c b d  (buf 0)
   ///  a x n  (buf 1)
-  fn coeff_c(&self) -> i32 {
+  fn coeff_c(&self) -> SafeInt<i32> {
     self.line_buf[0][self.line_pos - 1]
   }
 
   /// Get coefficent `d` from line buffer
   ///  c b d  (buf 0)
   ///  a x n  (buf 1)
-  fn coeff_d(&self) -> i32 {
+  fn coeff_d(&self) -> SafeInt<i32> {
     self.line_buf[0][self.line_pos + 1]
   }
 
   /// Get decoded buffer
-  fn decoded_buf(&self) -> &[i32] {
+  fn decoded_buf(&self) -> &[SafeInt<i32>] {
     // Skip first and last extra pixel
     &self.line_buf[1][1..1 + self.subband_width]
   }
 
   /// Get decoded buffer
-  fn decoded_buf_mut(&mut self) -> &mut [i32] {
+  fn decoded_buf_mut(&mut self) -> &mut [SafeInt<i32>] {
     // Skip first and last extra pixel
     &mut self.line_buf[1][1..1 + self.subband_width]
   }
