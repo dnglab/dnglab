@@ -102,15 +102,22 @@ impl Exif {
   /// we accept both IFDs here.
   pub fn new(root_or_exif: &IFD) -> Result<Self> {
     let mut ins = Self::default();
-    ins.extend_from_ifd(root_or_exif)?;
+    ins.extend_from_root(root_or_exif)?;
+    Ok(ins)
+  }
+
+  /// Extend the EXIF info from this IFD, its EXIF IFD and its GPS IFD.
+  /// Tags found here replace the ones read before.
+  pub fn extend_from_root(&mut self, root_or_exif: &IFD) -> Result<()> {
+    self.extend_from_ifd(root_or_exif)?;
     if let Some(exif_ifd) = root_or_exif.get_sub_ifd(ExifTag::ExifOffset) {
-      ins.extend_from_ifd(exif_ifd)?;
+      self.extend_from_ifd(exif_ifd)?;
     }
     // Search for GPSInfo tag, usually it is located in IFD0
     if let Some(gpsinfo_ifd) = root_or_exif.get_sub_ifd(ExifTag::GPSInfo) {
-      ins.extend_from_gps_ifd(gpsinfo_ifd)?;
+      self.extend_from_gps_ifd(gpsinfo_ifd)?;
     }
-    Ok(ins)
+    Ok(())
   }
 
   /// Extend the EXIF info from this IFD. If the IFD contains a ExifIFD,

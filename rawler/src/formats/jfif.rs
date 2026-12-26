@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::formats::tiff::IFD;
 use crate::rawsource::RawSource;
+use crate::tags::{ExifTag, TiffCommonTag};
 
 pub type Result<T> = std::result::Result<T, JfifError>;
 
@@ -206,7 +207,9 @@ impl<R: Read + Seek> ReadSegment<&mut R> for App1 {
       if exif_str == APP1_EXIF_MARKER {
         // The TIFF structure follows the length field and the marker
         let base = u32::try_from(pos + 2 + 6).map_err(|_| JfifError::Overflow(format!("EXIF data at {} exceeds 4 GiB", pos)))?;
-        let ifd = IFD::new_root(reader, base);
+        // With the GPS IFD, which IFD::new_root() leaves out
+        let sub_tags: [u16; 3] = [TiffCommonTag::SubIFDs.into(), TiffCommonTag::ExifIFDPointer.into(), ExifTag::GPSInfo.into()];
+        let ifd = IFD::new_root_with_correction(reader, 0, base, 0, 10, &sub_tags);
         reader.seek(SeekFrom::Start(pos + len))?;
 
         // A broken EXIF structure does not affect the other segments

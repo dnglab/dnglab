@@ -9,6 +9,7 @@ use crate::analyze::FormatDump;
 use crate::decompressors::packed::decompress_12le_unpacked_left_aligned;
 use crate::decompressors::packed::decompress_12le_wcontrol;
 use crate::exif::Exif;
+use crate::formats::jfif::Jfif;
 use crate::formats::tiff::Entry;
 use crate::formats::tiff::GenericTiffReader;
 use crate::formats::tiff::IFD;
@@ -46,6 +47,7 @@ use super::WellKnownIFD;
 use super::image_bytes;
 use super::makernotes::{MakernoteSection, VirtualMakernotes};
 use super::tiff_ifd;
+use std::io::Cursor;
 use std::sync::Arc;
 
 pub(crate) mod v4decompressor;
@@ -217,7 +219,8 @@ impl<'a> Decoder for Rw2Decoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    let mut exif = Exif::new(self.tiff.root_ifd())?;
+    let jpeg = self.tiff.get_entry(PanasonicTag::JpegData).and_then(|entry| entry.get_data().ok());
+    let mut exif = exif_with_embedded_jpeg(self.tiff.root_ifd(), jpeg)?;
     if exif.iso_speed.unwrap_or(0) == 0 && exif.iso_speed_ratings.unwrap_or(0) == 0 && exif.recommended_exposure_index.unwrap_or(0) == 0 {
       // Use ISO from PanasonicRaw IFD
       if let Some(iso) = self.tiff.get_entry(PanasonicTag::ISO) {
@@ -419,6 +422,30 @@ fn area_between(name: &str, left: usize, top: usize, right: usize, bottom: usize
   }
 }
 
+/// EXIF of the raw's own IFDs, with what they lack taken from the EXIF of the
+/// embedded JPEG. Some bodies, like the DC-S1RM2, write the GPS IFD and part
+/// of the EXIF tags only into the JPEG.
+fn exif_with_embedded_jpeg(root: &IFD, jpeg: Option<&[u8]>) -> Result<Exif> {
+  let mut exif = jpeg.and_then(embedded_jpeg_exif).unwrap_or_default();
+  // A GPS IFD of the raw replaces the JPEG's whole, two fixes are not mixed
+  if root.get_sub_ifd(ExifTag::GPSInfo).is_some() {
+    exif.gps = None;
+  }
+  exif.extend_from_root(root)?;
+  Ok(exif)
+}
+
+/// EXIF of the APP1 segment of a JPEG, `None` if it has none or is broken
+fn embedded_jpeg_exif(jpeg: &[u8]) -> Option<Exif> {
+  match Jfif::parse(Cursor::new(jpeg)) {
+    Ok(jfif) => jfif.exif_ifd().and_then(|ifd| Exif::new(ifd).ok()),
+    Err(err) => {
+      log::warn!("RW2: failed to read the embedded JPEG, ignoring its EXIF: {}", err);
+      None
+    }
+  }
+}
+
 fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
   log::debug!("RW2 raw wb: {:?}", raw_wb);
   let div = raw_wb[1];
@@ -511,6 +538,73 @@ mod tests {
     assert_eq!(area_between("crop", 2, 4, 10, 8), Some(Rect::new(Point::new(2, 4), Dim2::new(8, 4))));
     assert_eq!(area_between("crop", 10, 4, 2, 8), None);
     assert_eq!(area_between("crop", 2, 8, 10, 4), None);
+  }
+
+  /// A TIFF with an EXIF IFD of `exposure` and white balance `wb`, and a GPS
+  /// IFD of `latitude` if given
+  fn tiff_with_exif(exposure: Rational, wb: Option<u16>, latitude: Option<u32>) -> Vec<u8> {
+    use crate::formats::tiff::writer::TiffWriter;
+    use crate::tags::ExifGpsTag;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut tiff = TiffWriter::new(&mut buf).unwrap();
+    let mut root = tiff.new_directory();
+    let mut exif = tiff.new_directory();
+    exif.add_tag(ExifTag::ExposureTime, exposure);
+    if let Some(wb) = wb {
+      exif.add_tag(ExifTag::WhiteBalance, wb);
+    }
+    root.add_tag(ExifTag::ExifOffset, exif.build(&mut tiff).unwrap());
+    if let Some(latitude) = latitude {
+      let mut gps = tiff.new_directory();
+      gps.add_tag(ExifGpsTag::GPSLatitudeRef, "N");
+      gps.add_tag(ExifGpsTag::GPSLatitude, [Rational::new(latitude, 1), Rational::new(0, 1), Rational::new(0, 1)]);
+      root.add_tag(ExifTag::GPSInfo, gps.build(&mut tiff).unwrap());
+    }
+    root.add_tag(TiffCommonTag::Make, "Panasonic");
+    tiff.build(root).unwrap();
+    buf.into_inner()
+  }
+
+  /// A JPEG of SOI, an APP1 segment with `tiff` as its EXIF, and EOI
+  fn jpeg_with_exif(tiff: &[u8]) -> Vec<u8> {
+    let mut data = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    data.extend_from_slice(&u16::try_from(2 + 6 + tiff.len()).unwrap().to_be_bytes());
+    data.extend_from_slice(b"Exif\0\0");
+    data.extend_from_slice(tiff);
+    data.extend_from_slice(&[0xFF, 0xD9]);
+    data
+  }
+
+  fn root_of(tiff: &[u8]) -> IFD {
+    GenericTiffReader::new_with_buffer(tiff, 0, 0, None).unwrap().root_ifd().clone()
+  }
+
+  #[test]
+  fn exif_gaps_are_filled_from_the_embedded_jpeg() {
+    let raw = root_of(&tiff_with_exif(Rational::new(1, 100), None, None));
+    let jpeg = jpeg_with_exif(&tiff_with_exif(Rational::new(1, 50), Some(1), Some(12)));
+    let exif = exif_with_embedded_jpeg(&raw, Some(&jpeg)).unwrap();
+    // The raw's own tags win, the JPEG fills the rest
+    assert_eq!(exif.exposure_time, Some(Rational::new(1, 100)));
+    assert_eq!(exif.white_balance, Some(1));
+    let gps = exif.gps.expect("GPS of the embedded JPEG");
+    assert_eq!(gps.gps_latitude_ref.as_deref(), Some("N"));
+    assert_eq!(gps.gps_latitude, Some([Rational::new(12, 1), Rational::new(0, 1), Rational::new(0, 1)]));
+  }
+
+  #[test]
+  fn gps_of_the_raw_replaces_the_embedded_jpeg_one() {
+    let raw = root_of(&tiff_with_exif(Rational::new(1, 100), None, Some(34)));
+    let mut jpeg_tiff = tiff_with_exif(Rational::new(1, 50), None, Some(12));
+    let jpeg = jpeg_with_exif(&jpeg_tiff);
+    let gps = exif_with_embedded_jpeg(&raw, Some(&jpeg)).unwrap().gps.unwrap();
+    assert_eq!(gps.gps_latitude.map(|l| l[0]), Some(Rational::new(34, 1)));
+    // Without an embedded JPEG, or with a broken one, the raw's own EXIF stays
+    assert_eq!(exif_with_embedded_jpeg(&raw, None).unwrap(), Exif::new(&raw).unwrap());
+    jpeg_tiff.truncate(4);
+    let broken = jpeg_with_exif(&jpeg_tiff);
+    assert_eq!(exif_with_embedded_jpeg(&raw, Some(&broken)).unwrap(), Exif::new(&raw).unwrap());
+    assert_eq!(exif_with_embedded_jpeg(&raw, Some(&[0xFF, 0xD8, 0xFF])).unwrap(), Exif::new(&raw).unwrap());
   }
 
   #[test]
