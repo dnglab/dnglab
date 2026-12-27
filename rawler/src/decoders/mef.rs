@@ -55,8 +55,12 @@ impl<'a> Decoder for MefDecoder<'a> {
     let width = fetch_tiff_tag!(raw, TiffCommonTag::ImageWidth).force_usize(0);
     let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
     let offset = fetch_tiff_tag!(raw, TiffCommonTag::StripOffsets).force_usize(0);
-    image_bytes("MEF", width, height, 12)?;
+    let need = image_bytes("MEF", width, height, 12)?;
     let src = file.subview_until_eof(offset as u64)?;
+    // Before the image is allocated, so a damaged size can't reserve memory
+    if !dummy && src.len() < need {
+      return Err(decoder_error!("MEF: buffer too short ({} < {})", src.len(), need));
+    }
 
     let image = decompress_12be(src, width, height, dummy).map_err(RawlerError::decoder_failed)?;
     let cpp = 1;

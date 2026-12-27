@@ -368,7 +368,7 @@ pub(super) fn decompress_fuji(buf: &PaddedBuf, width: usize, height: usize, _bps
     return Err(decoder_error!("Fuji compressed data has {} bytes after the strips", stream.remaining_bytes()));
   }
 
-  let mut out = PixU16::new(width, height);
+  let mut out = PixU16::try_new(width, height)?;
   // Each strip decodes a column of the image
   let areas: Vec<Rect> = strips
     .iter()
