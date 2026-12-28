@@ -1056,6 +1056,37 @@ where
   Ok(pixbuf)
 }
 
+/// Test for a TIFF file whose main image is an already rendered RGB image
+///
+/// Image editors and metadata tools copy the camera tags of the raw file to such
+/// files, so make, model and makernotes don't tell them from raw files. Raw files
+/// may also have an RGB image in IFD0, but only as a preview: it is marked as
+/// reduced image, there is an IFD with CFA data, or the image is far too small for
+/// the size of the file.
+fn is_rendered_tiff(tiff: &GenericTiffReader, file_size: usize) -> bool {
+  let root = tiff.root_ifd();
+  let value = |tag: TiffCommonTag| root.get_entry(tag).map_or(0, |entry| entry.force_usize(0));
+
+  let photometric = value(TiffCommonTag::PhotometricInt);
+  let rgb = photometric == PhotometricInterpretation::RGB as usize || photometric == PhotometricInterpretation::YCbCr as usize;
+  // Old-style JPEG is only used for the previews of raw files
+  let preview = value(TiffCommonTag::NewSubFileType) & 1 == 1 || value(TiffCommonTag::Compression) == CompressionMethod::OldJPEG as usize;
+  if !rgb || preview || value(TiffCommonTag::SamplesPerPixel) < 3 || tiff.find_first_ifd_with_tag(TiffCommonTag::CFAPattern).is_some() {
+    return false;
+  }
+
+  // Size of the uncompressed image, the image in the file may be much smaller
+  let image_bits = [
+    TiffCommonTag::ImageWidth,
+    TiffCommonTag::ImageLength,
+    TiffCommonTag::SamplesPerPixel,
+    TiffCommonTag::BitsPerSample,
+  ]
+  .into_iter()
+  .fold(1, |size: usize, tag| size.saturating_mul(value(tag)));
+  image_bits / 8 > file_size / 2
+}
+
 /// The struct that holds all the info about the cameras and is able to decode a file
 #[derive(Debug, Clone, Default)]
 pub struct RawLoader {
@@ -1143,6 +1174,9 @@ impl RawLoader {
   /// is not in the camera database. Metadata, thumbnails and previews can be extracted
   /// from such files, but raw_image() fails with `RawlerError::Unsupported`.
   /// Use [`Decoder::check_supported()`] to test for this upfront.
+  ///
+  /// TIFF files with an already rendered RGB image are no raw files. They are rejected
+  /// with `RawlerError::Unsupported`, even if they have the make and model of a camera.
   pub fn get_decoder<'b>(&'b self, rawfile: &RawSource) -> Result<Box<dyn Decoder + 'b>> {
     if mrw::is_mrw(rawfile) {
       let dec = Box::new(mrw::MrwDecoder::new(rawfile, self)?);
@@ -1216,6 +1250,17 @@ impl RawLoader {
 
         if tiff.has_entry(DngTag::DNGVersion) {
           return Ok(Box::new(dng::DngDecoder::new(rawfile, tiff, self)?));
+        }
+
+        if is_rendered_tiff(&tiff, rawfile.buf().len()) {
+          let camera_tag = |tag: TiffCommonTag| tiff.get_entry(tag).and_then(|entry| entry.as_string().cloned()).unwrap_or_default();
+          return Err(RawlerError::Unsupported {
+            what: String::from("TIFF file has a rendered RGB image instead of raw data"),
+            make: camera_tag(TiffCommonTag::Make),
+            model: camera_tag(TiffCommonTag::Model),
+            mode: String::new(),
+            reason: None,
+          });
         }
 
         // The DCS520C and DCS560C are really CR2 cameras so we just special case them here
@@ -1430,6 +1475,7 @@ mod tests {
   use crate::dng::DNG_VERSION_V1_4;
   use crate::dng::writer::DngWriter;
   use crate::dng::{CompressionParams, CropMode, DngCompression, DngPhotometricConversion};
+  use crate::formats::tiff::writer::{DirectoryWriter, TiffWriter};
   use crate::pixarray::PixU16;
   use crate::rawimage::{BlackLevel, CFAConfig, RawPhotometricInterpretation, WhiteLevel};
   use crate::rawsource::RawSource;
@@ -1604,6 +1650,80 @@ mod tests {
       (camera.metadata().clean_make.as_str(), camera.metadata().clean_model.as_str()),
       ("NIKON CORPORATION", "NIKON Z 99")
     );
+  }
+
+  /// Builds a 16x16 pixel RGB TIFF file with makernotes in memory. `edit` changes
+  /// the tags of IFD0, `extra` is the number of bytes appended to the file.
+  fn rgb_tiff(make: &str, model: &str, extra: usize, edit: impl FnOnce(&mut DirectoryWriter)) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut buf = Cursor::new(Vec::new());
+    let mut tiff = TiffWriter::new(&mut buf)?;
+    let pixels = [0x80_u8; 16 * 16 * 3];
+    let offset = tiff.write_data(&pixels)?;
+
+    // A makernote IFD with a single entry, some decoders need one
+    let makernote: Vec<u8> = [1_u16, 1, 3, 1, 0, 0, 0, 0, 0].into_iter().flat_map(u16::to_ne_bytes).collect();
+    let mut exif = tiff.new_directory();
+    exif.add_tag_undefined(ExifTag::MakerNotes, makernote);
+    let exif = exif.build(&mut tiff)?;
+
+    let mut root = tiff.new_directory();
+    root.add_tag(TiffCommonTag::ImageWidth, 16_u32);
+    root.add_tag(TiffCommonTag::ImageLength, 16_u32);
+    root.add_tag(TiffCommonTag::BitsPerSample, [8_u16; 3]);
+    root.add_tag(TiffCommonTag::Compression, CompressionMethod::None);
+    root.add_tag(TiffCommonTag::PhotometricInt, PhotometricInterpretation::RGB);
+    root.add_tag(TiffCommonTag::Make, make);
+    root.add_tag(TiffCommonTag::Model, model);
+    root.add_tag(TiffCommonTag::StripOffsets, offset);
+    root.add_tag(TiffCommonTag::SamplesPerPixel, 3_u16);
+    root.add_tag(TiffCommonTag::RowsPerStrip, 16_u32);
+    root.add_tag(TiffCommonTag::StripByteCounts, pixels.len() as u32);
+    root.add_tag(TiffCommonTag::ExifIFDPointer, exif);
+    edit(&mut root);
+    tiff.build(root)?;
+
+    let mut file = buf.into_inner();
+    file.resize(file.len() + extra, 0);
+    Ok(file)
+  }
+
+  #[test]
+  fn rendered_tiff_of_a_camera_has_no_decoder() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    for (make, model) in [
+      ("Canon", "Canon EOS 6D"),
+      ("Hasselblad", "X2D 100C"),
+      ("NIKON CORPORATION", "NIKON Z 9"),
+      ("OLYMPUS CORPORATION", "E-M1MarkII"),
+      ("PENTAX", "PENTAX K-1"),
+      ("SONY", "ILCE-7M4"),
+    ] {
+      let source = RawSource::new_from_slice(&rgb_tiff(make, model, 0, |_| ())?);
+      assert_unsupported(crate::get_decoder(&source).map(|_| ()), make, model, "");
+      let source = RawSource::new_from_slice(&rgb_tiff(make, model, 0, |root| {
+        root.add_tag(TiffCommonTag::NewSubFileType, 0_u32);
+        root.add_tag(TiffCommonTag::PhotometricInt, PhotometricInterpretation::YCbCr);
+      })?);
+      assert_unsupported(crate::get_decoder(&source).map(|_| ()), make, model, "");
+    }
+    Ok(())
+  }
+
+  /// Raw files with an RGB preview in IFD0 still get the decoder of the camera
+  #[test]
+  fn raw_file_with_rgb_preview_has_a_decoder() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let assert_decoder = |extra: usize, edit: fn(&mut DirectoryWriter)| -> std::result::Result<(), Box<dyn std::error::Error>> {
+      let source = RawSource::new_from_slice(&rgb_tiff("Hasselblad", "X2D 100C", extra, edit)?);
+      assert_eq!(crate::get_decoder(&source)?.format_hint(), FormatHint::TFR);
+      Ok(())
+    };
+    // Marked as reduced image
+    assert_decoder(0, |root| root.add_tag(TiffCommonTag::NewSubFileType, 1_u32))?;
+    // Preview of a CR2
+    assert_decoder(0, |root| root.add_tag(TiffCommonTag::Compression, CompressionMethod::OldJPEG))?;
+    // CFA data
+    assert_decoder(0, |root| root.add_tag(TiffCommonTag::CFAPattern, [0_u8, 1, 1, 2]))?;
+    // Most of the file is not described by the IFDs
+    assert_decoder(16 * 16 * 3 * 4, |_| ())
   }
 
   /// Builds a minimal MEF file in memory for a Mamiya camera that is not
