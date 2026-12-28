@@ -1,0 +1,14 @@
+make = "NIKON CORPORATION"
+model = "NIKON Z70"
+clean_make = "Nikon"
+clean_model = "Z 70"
+color_pattern = "RGGB"
+active_area = [0, 0, 0, 0]
+
+[cameras.color_matrix]
+A = [1.1705, -0.6823, -0.0599, -0.5045, 1.4264, 0.0729, -0.0024, 0.0544, 0.9057]
+D65 = [0.9199, -0.3967, -0.1069, -0.4959, 1.357, 0.1468, -0.0125, 0.0847, 0.6524]
+
+[[cameras.modes]]
+mode = "14bit"
+whitepoint = 15892
