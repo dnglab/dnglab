@@ -100,7 +100,9 @@ For a list of supported cameras please see
 |Canon        | CRW    | ✅ Yes                            |                                        |
 |Epson        | ERF    | ✅ Yes                            |                                        |
 |Fujifilm     | RAF    | ✅ Yes                            |                                        |
+|GoPro        | GPR    | ✅ Yes                            |                                        |
 |Hasselblad   | 3FR    | ✅ Yes                            |                                        |
+|Hasselblad   | FFF    | ✅ Yes                            |                                        |
 |Kodak        | KDC    | ✅ Yes                            |                                        |
 |Kodak        | DCS    | ✅ Yes                            |                                        |
 |Kodak        | DCR    | ✅ Yes                            |                                        |
