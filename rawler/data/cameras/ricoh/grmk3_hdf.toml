@@ -1,0 +1,7 @@
+make = "RICOH IMAGING COMPANY, LTD."
+model = "RICOH GR III HDF"
+clean_make = "Ricoh"
+clean_model = "GR III HDF"
+
+[[cameras.modes]]
+mode = "dng"
