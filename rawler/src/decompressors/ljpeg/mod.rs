@@ -8,9 +8,39 @@ use crate::decompressors::ljpeg::decompressors::*;
 use crate::decompressors::ljpeg::huffman::*;
 use crate::pixarray::PixU16;
 use crate::pumps::ByteStream;
+use std::cell::Cell;
 
 mod decompressors;
 pub mod huffman;
+
+/// Largest buffer in samples that a thread keeps for its next segment. Tiles
+/// are smaller, but a single strip can contain a whole image.
+const MAX_KEPT_SAMPLES: usize = 1 << 20;
+
+thread_local! {
+  /// Buffer of the last segment that this thread decoded
+  static SEGMENT_BUFFER: Cell<Vec<u16>> = const { Cell::new(Vec::new()) };
+}
+
+/// Call `op` with a zeroed buffer of `samples`.
+///
+/// Images can have hundreds of tiles. Allocators return buffers of this size to
+/// the operating system, and mapping them again for each tile is slow if many
+/// threads do it, so each thread reuses its buffer.
+fn with_segment_buffer<R>(samples: usize, op: impl FnOnce(&mut [u16]) -> R) -> R {
+  if samples > MAX_KEPT_SAMPLES {
+    return op(&mut vec![0; samples]);
+  }
+  // The buffer is taken, so a nested call would only allocate its own
+  let mut buffer = SEGMENT_BUFFER.take();
+  buffer.clear();
+  // Without spare capacity, the kept buffer stays within the limit
+  buffer.reserve_exact(samples);
+  buffer.resize(samples, 0);
+  let result = op(&mut buffer);
+  SEGMENT_BUFFER.set(buffer);
+  result
+}
 
 /// Decompressor for lossless JPEG (LJPEG)
 #[derive(Default)]
@@ -33,7 +63,7 @@ impl LJpegDecompressor {
 impl<'a> Decompressor<'a, u16> for LJpegDecompressor {
   /// Decodes a lossless JPEG buffer into `u16` pixel lines.
   ///
-  /// Decodes the entire LJPEG segment into a temporary [`PixU16`] buffer,
+  /// Decodes the entire LJPEG segment into a temporary buffer,
   /// then copies the requested rows — starting after `skip_rows` — into
   /// `lines`. The copy uses `line_width` to slice the decoded buffer, so
   /// `line_width` must not exceed the decoded image width.
@@ -46,18 +76,19 @@ impl<'a> Decompressor<'a, u16> for LJpegDecompressor {
       return Err("LJPEG: lines of 0 samples can't be decoded".to_string());
     }
     let decompressor = LjpegDecompressor::new_full(src, self.dng_bug, false)?;
-    let mut pixbuf = PixU16::new(decompressor.width(), decompressor.height());
+    let (width, height) = (decompressor.width(), decompressor.height());
 
-    decompressor.decode(pixbuf.pixels_mut(), 0, decompressor.width(), decompressor.width(), decompressor.height(), false)?;
+    with_segment_buffer(width * height, |pixels| {
+      decompressor.decode(pixels, 0, width, width, height, false)?;
 
-    for (dst, src) in lines.zip(pixbuf.pixels().chunks_exact(line_width).skip(skip_rows)) {
-      if dst.len() != line_width {
-        return Err(format!("LJPEG: line of {} samples instead of {}", dst.len(), line_width));
+      for (dst, src) in lines.zip(pixels.chunks_exact(line_width).skip(skip_rows)) {
+        if dst.len() != line_width {
+          return Err(format!("LJPEG: line of {} samples instead of {}", dst.len(), line_width));
+        }
+        dst.copy_from_slice(src);
       }
-      dst.copy_from_slice(src);
-    }
-
-    Ok(())
+      Ok(())
+    })
   }
 
   fn can_skip_rows(&self) -> bool {
@@ -226,7 +257,9 @@ pub struct LjpegDecompressor<'a> {
   predictor: usize,
   point_transform: usize,
   restart_interval: usize,
-  dhts: Vec<HuffTable>,
+  /// Only the tables that the stream defines. Each has a size of about 50 KiB,
+  /// so the others are not allocated.
+  dhts: [Option<Box<HuffTable>>; 4],
 }
 
 impl<'a> LjpegDecompressor<'a> {
@@ -279,13 +312,11 @@ impl<'a> LjpegDecompressor<'a> {
       }
     }
 
-    let mut dhts = Vec::new();
-    for i in 0..4 {
-      dhts.push(if dht_init[i] {
-        HuffTable::new(dht_bits[i], dht_huffval[i], dng_bug)?
-      } else {
-        HuffTable::empty()
-      });
+    let mut dhts = [const { None }; 4];
+    for (i, dht) in dhts.iter_mut().enumerate() {
+      if dht_init[i] {
+        *dht = Some(Box::new(HuffTable::new(dht_bits[i], dht_huffval[i], dng_bug)?));
+      }
     }
 
     log::debug!(
@@ -485,7 +516,7 @@ impl<'a> LjpegDecompressor<'a> {
     self
       .dhts
       .get(info.dc_tbl_num)
-      .filter(|table| table.is_initialized())
+      .and_then(|table| table.as_deref())
       .ok_or_else(|| format!("ljpeg: Huffman table {} of component {} is not defined", info.dc_tbl_num, component))
   }
 
@@ -595,6 +626,41 @@ mod tests {
     let mut out = vec![0; 4 * 2];
     ljpeg.decode(&mut out, 0, 4, 4, 2, false)?;
     assert_eq!(out, vec![32768; 4 * 2]);
+    Ok(())
+  }
+
+  #[test]
+  fn segment_buffers_are_zeroed_and_bounded() {
+    with_segment_buffer(8, |buffer| buffer.fill(1));
+    // A smaller and a larger buffer after a used one
+    for samples in [4, 16] {
+      with_segment_buffer(samples, |buffer| {
+        assert_eq!(buffer, vec![0; samples]);
+        buffer.fill(1);
+      });
+    }
+    // Nested calls have separate buffers
+    with_segment_buffer(4, |outer| {
+      with_segment_buffer(4, |inner| inner.fill(1));
+      assert_eq!(outer, [0; 4]);
+    });
+    with_segment_buffer(MAX_KEPT_SAMPLES + 1, |buffer| assert_eq!(buffer.len(), MAX_KEPT_SAMPLES + 1));
+    // Growing a buffer doesn't exceed the limit
+    for samples in [MAX_KEPT_SAMPLES - 1, MAX_KEPT_SAMPLES] {
+      with_segment_buffer(samples, |buffer| assert_eq!(buffer.len(), samples));
+    }
+    assert_eq!(SEGMENT_BUFFER.take().capacity(), MAX_KEPT_SAMPLES);
+  }
+
+  #[test]
+  fn segments_of_different_sizes_decode_after_each_other() -> Result<(), String> {
+    for (width, height) in [(4, 2), (2, 1), (8, 4)] {
+      let data = stream(&[dht(0), sof(16, width, height, &[(1, 0x11)]), sos(&[(1, 0)], 1, 0)]);
+      let (width, height) = (width as usize, height as usize);
+      let mut out = vec![0; width * height];
+      LJpegDecompressor::new().decompress(&data, 0, out.chunks_exact_mut(width), width)?;
+      assert_eq!(out, vec![32768; width * height]);
+    }
     Ok(())
   }
 
