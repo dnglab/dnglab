@@ -45,8 +45,8 @@ data:
         copyright: ~
         artist: ~
         lens_spec:
-          - 500/10
-          - 500/10
+          - 50/1
+          - 50/1
           - 18/10
           - 18/10
         exposure_time: 1/800
@@ -86,13 +86,30 @@ data:
         owner_name: ~
         serial_number: ~
         lens_serial_number: ~
-        lens_make: ~
-        lens_model: 50mm F1.8 II
+        lens_make: Canon
+        lens_model: EF 50mm f/1.8 II
         gps: ~
         user_comment: ~
       model: ILCE-7SM2
       make: Sony
-      lens: ~
+      lens:
+        identifiers:
+          name: ~
+          id:
+            - 29
+            - 0
+          nikon_id: ~
+          olympus_id: ~
+        mount: ef-mount
+        lens_make: Canon
+        lens_model: EF 50mm f/1.8 II
+        focal_range:
+          - 50/1
+          - 50/1
+        aperture_range:
+          - 18/10
+          - 18/10
+        lens_name: Canon EF 50mm f/1.8 II
       unique_image_id: ~
       rating: ~
 
