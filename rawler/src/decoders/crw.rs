@@ -115,6 +115,7 @@ impl<'a> Decoder for CrwDecoder<'a> {
     // TODO: Add EXIF info
     let exif = Exif {
       orientation: self.orientation().map(|orientation| orientation.to_u16()),
+      flash: self.flash(),
       ..Default::default()
     };
     Ok(RawMetadata::new(self.camera.metadata(), exif))
@@ -201,6 +202,21 @@ impl<'a> CrwDecoder<'a> {
       .find_entry(CiffTag::ShotInfo)
       .filter(|info| info.count > 7)
       .map(|info| info.get_force_u16(7))
+  }
+
+  /// EXIF Flash tag value (bit 0: flash fired) derived from Canon CIFF
+  /// `CameraSettings[29]` (`FlashBits`).
+  fn flash(&self) -> Option<u16> {
+    let bits = self
+      .ciff
+      .find_entry(CiffTag::CameraSettings)
+      .filter(|entry| entry.typ == 0x1000 && entry.count > 29)
+      .and_then(|entry| entry.try_u32(29))?;
+    match bits {
+      0 => Some(0),
+      0xffff => None,
+      _ => Some(1),
+    }
   }
 
   fn create_hufftables(num: usize) -> [HuffTable; 2] {
@@ -345,11 +361,59 @@ fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
 mod tests {
   use super::*;
 
+  fn ciff_with_entry(tag_and_type: u16, values: &[u8]) -> CiffIFD {
+    let mut buf = values.to_vec();
+    buf.extend_from_slice(&1_u16.to_le_bytes());
+    buf.extend_from_slice(&tag_and_type.to_le_bytes());
+    buf.extend_from_slice(&(values.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&0_u32.to_le_bytes());
+    buf.extend_from_slice(&(values.len() as u32).to_le_bytes());
+    CiffIFD::new(&buf, 0, buf.len(), 1).expect("ciff")
+  }
+
+  fn decoder_with_ciff(rawloader: &RawLoader, ciff: CiffIFD) -> CrwDecoder<'_> {
+    let camera = rawloader.lookup_camera_with_everything("Canon", "Canon PowerShot G5", "");
+    CrwDecoder { rawloader, ciff, camera }
+  }
+
+  fn camera_settings_bytes(len: usize, flash_bits: Option<u16>) -> Vec<u8> {
+    let mut vals = vec![0_u16; len];
+    if let Some(v) = flash_bits {
+      vals[29] = v;
+    }
+    vals.into_iter().flat_map(u16::to_le_bytes).collect()
+  }
+
   #[test]
   fn hufftables_initialize() {
     for num in 0..CRW_FIRST_TREE.len() {
       let tables = CrwDecoder::create_hufftables(num);
       assert!(tables.iter().all(|table| table.nbits > 0), "tables {num}");
     }
+  }
+
+  #[test]
+  fn flash_maps_camera_settings_flash_bits_and_ignores_invalid_entries() {
+    let loader = RawLoader::new();
+    let empty_source = RawSource::new_from_slice(&[]);
+    let params = RawDecodeParams::default();
+
+    for (bits, expected) in [(0, Some(0)), (0x2008, Some(1)), (0x2088, Some(1)), (u16::MAX, None)] {
+      let ciff = ciff_with_entry(CiffTag::CameraSettings as u16, &camera_settings_bytes(30, Some(bits)));
+      let decoder = decoder_with_ciff(&loader, ciff);
+      assert_eq!(decoder.flash(), expected, "bits=0x{bits:04x}");
+      let meta = decoder.raw_metadata(&empty_source, &params).expect("metadata");
+      assert_eq!(meta.exif.flash, expected, "bits=0x{bits:04x}");
+    }
+
+    // Missing CameraSettings tag
+    let empty = CiffIFD::new(&[0, 0, 0, 0, 0, 0], 0, 6, 1).expect("empty ciff");
+    assert_eq!(decoder_with_ciff(&loader, empty).flash(), None);
+    // Wrong type (0x1800 LONG instead of 0x1000 SHORT)
+    let wrong_type = ciff_with_entry(0x182d, &camera_settings_bytes(60, Some(0x2008)));
+    assert_eq!(decoder_with_ciff(&loader, wrong_type).flash(), None);
+    // Truncated CameraSettings (count == 29, no index 29)
+    let truncated = ciff_with_entry(CiffTag::CameraSettings as u16, &camera_settings_bytes(29, None));
+    assert_eq!(decoder_with_ciff(&loader, truncated).flash(), None);
   }
 }

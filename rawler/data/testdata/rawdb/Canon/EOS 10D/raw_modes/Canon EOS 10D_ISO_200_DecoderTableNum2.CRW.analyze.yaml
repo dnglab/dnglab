@@ -61,7 +61,7 @@ data:
         subject_distance: ~
         metering_mode: ~
         light_source: ~
-        flash: ~
+        flash: 0
         focal_length: ~
         image_number: ~
         color_space: ~
