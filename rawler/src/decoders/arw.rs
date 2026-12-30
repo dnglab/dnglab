@@ -23,6 +23,7 @@ use crate::exif::Exif;
 use crate::formats::tiff::Entry;
 use crate::formats::tiff::GenericTiffReader;
 use crate::formats::tiff::IFD;
+use crate::formats::tiff::Rational;
 use crate::formats::tiff::Value;
 use crate::formats::tiff::ifd::OffsetMode;
 use crate::formats::tiff::reader::TiffReader;
@@ -33,6 +34,7 @@ use crate::imgop::yuv::interpolate_yuv;
 use crate::imgop::yuv::ycbcr_to_rgb;
 use crate::lens::LensDescription;
 use crate::lens::LensResolver;
+use crate::lens::get_lenses;
 use crate::pixarray::PixU16;
 use crate::pumps::BitPump;
 use crate::pumps::BitPumpLSB;
@@ -62,6 +64,7 @@ use std::sync::Arc;
 
 const SONY_E_MOUNT: &str = "e-mount";
 const SONY_A_MOUNT: &str = "a-mount";
+const CANON_EF_MOUNT: &str = "ef-mount";
 
 #[derive(Debug, Clone)]
 pub struct ArwDecoder<'a> {
@@ -332,6 +335,16 @@ impl<'a> ArwDecoder<'a> {
 
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
+    // Check for Canon EF lenses on an adapter first: the lookup below knows only
+    // Sony mounts and returns at the first tag with a lens ID, even without a match
+    if let Some(Ok(Some(lens_type))) = self.makernote.get_entry(ArwMakernoteTag::LensType).map(|entry| entry.get_u32(0))
+      && let Some(Value::Rational(spec)) = self.get_exif()?.get_entry(ExifTag::LensSpecification).map(|entry| &entry.value)
+      && let Some(lens) = canon_ef_adapter_lens(lens_type, spec)
+    {
+      debug!("Canon EF lens on adapter, lens type: {}", lens_type);
+      return Ok(Some(lens));
+    }
+
     // Try tags 0x9416, 0x9050 and 0x940C, skipping tags that are too short
     for (tag, offset) in [
       (ArwMakernoteTag::Tag_9416, 0x004b),
@@ -847,6 +860,7 @@ pub enum ArwMakernoteTag {
   Tag_9050 = 0x9050,
   Tag_9405 = 0x9405,
   Tag_9416 = 0x9416, // replaces 0x9405 for the Sony ILCE-7SM3, from July 2020
+  LensType = 0xB027,
 }
 
 /// Decode uncompressed ARQ data (four 16-bit samples per pixel, channel =
@@ -931,6 +945,23 @@ fn sony_tag9cxx_decipher(data: &[u8]) -> Vec<u8> {
 fn deciphered_lens_id(data: &[u8], offset: usize) -> Option<u16> {
   let id = sony_tag9cxx_decipher(data.get(offset..offset + 2)?);
   Some(LEu16(&id, 0))
+}
+
+/// Canon lens on an EF to E-mount adapter. Many of these adapters report the
+/// lens as 0xef00 plus the Canon lens ID in the tag LensType (see
+/// `metabonesID` in ExifTool's Minolta.pm).
+///
+/// Canon lens IDs are not unique and old adapter firmware drops the high byte
+/// of the ID (see the comment on 61184 in `minoltaLensTypes`, same file). The
+/// lens specification must match, too, which rules out most wrong lenses.
+fn canon_ef_adapter_lens(lens_type: u32, spec: &[Rational]) -> Option<&'static LensDescription> {
+  let lens_id = lens_type.checked_sub(0xef00)?;
+  let mut lenses = get_lenses()
+    .iter()
+    .filter(|lens| lens.mount == CANON_EF_MOUNT && lens.identifiers.id == Some((lens_id, 0)))
+    .filter(|lens| [lens.focal_range, lens.aperture_range].concat() == spec);
+  // Several lenses can have the same ID and specification
+  lenses.next().filter(|_| lenses.next().is_none())
 }
 
 #[derive(Debug)]
@@ -1107,5 +1138,41 @@ mod arq_tests {
     assert_eq!(deciphered_lens_id(&data, 3), None);
     assert_eq!(deciphered_lens_id(&data, 4), None);
     assert_eq!(deciphered_lens_id(&[], 0x4b), None);
+  }
+
+  /// The lens specification as Sony writes it, in tenths
+  fn lens_spec(tenths: [u32; 4]) -> [Rational; 4] {
+    tenths.map(|v| Rational::new(v, 10))
+  }
+
+  #[test]
+  fn canon_lens_on_ef_adapter() {
+    let model = |lens_type, spec| canon_ef_adapter_lens(lens_type, &lens_spec(spec)).map(|lens| lens.lens_name.as_str());
+    assert_eq!(model(61333, [1000, 1000, 20, 20]), Some("Canon EF 100mm f/2 USM"));
+    assert_eq!(model(61422, [700, 3000, 40, 56]), Some("Canon EF 70-300mm f/4-5.6 IS USM"));
+    // Canon lens IDs above 255
+    assert_eq!(model(61686, [280, 280, 28, 28]), Some("Canon EF 28mm f/2.8 IS USM"));
+    assert_eq!(model(65328, [400, 400, 28, 28]), Some("Canon EF 40mm f/2.8 STM"));
+    // Lens IDs that are shared by several lenses
+    assert_eq!(model(61382, [500, 500, 14, 14]), Some("Canon EF 50mm f/1.4 USM"));
+    assert_eq!(model(61210, [1000, 1000, 28, 28]), Some("Canon EF 100mm f/2.8 Macro"));
+  }
+
+  #[test]
+  fn no_canon_lens_on_ef_adapter() {
+    // An E-mount lens, a Minolta A-mount lens and the ID of the adapter without a lens
+    for lens_type in [0xffff, 25501, 0xef00] {
+      assert_eq!(canon_ef_adapter_lens(lens_type, &lens_spec([500, 500, 14, 14])), None);
+    }
+    // Sigma 16mm F2.8 Filtermatic Fisheye, an A-mount lens
+    assert_eq!(canon_ef_adapter_lens(0xff00, &lens_spec([160, 160, 28, 28])), None);
+    // Old Metabones firmware has only the low byte of the lens ID: 48 for the
+    // EF 40mm f/2.8 STM (4144), which is the ID of the EF-S 18-55mm IS
+    assert_eq!(canon_ef_adapter_lens(0xef00 + 48, &lens_spec([400, 400, 28, 28])), None);
+    // Two lenses with the same ID and specification
+    assert_eq!(canon_ef_adapter_lens(0xef00 + 251, &lens_spec([700, 2000, 28, 28])), None);
+    // Without a valid lens specification
+    assert_eq!(canon_ef_adapter_lens(61333, &[]), None);
+    assert_eq!(canon_ef_adapter_lens(61333, &[Rational::new(0, 0); 4]), None);
   }
 }
