@@ -1146,6 +1146,17 @@ mod tests {
     Ok(())
   }
 
+  /// Uncompressed strips and tiles must hold the data of the image, which is
+  /// checked before the image is allocated
+  #[test]
+  fn missing_uncompressed_data_is_an_error() -> TestResult {
+    for (compression, expected) in [(DngCompression::Uncompressed, "the strips have"), (DngCompression::Lossless, "tile 0 of")] {
+      let err = decode_dng(&huge_dng(compression)?).err().map(|err| err.to_string());
+      assert!(err.as_ref().is_some_and(|err| err.contains(expected)), "{:?}", err);
+    }
+    Ok(())
+  }
+
   #[test]
   fn invalid_samples_and_bits_are_an_error() -> TestResult {
     let data = write_dng(&synthetic_rawimage(), |ifd| ifd.add_tag(TiffCommonTag::SamplesPerPixel, 0_u16))?;
@@ -1181,10 +1192,10 @@ mod tests {
     let err = decode_dng(&data).err().map(|err| err.to_string());
     assert!(err.as_ref().is_some_and(|err| err.contains("0 rows")), "{:?}", err);
     // Two strips that aren't contiguous are decoded one by one, 4 rows per
-    // strip need 4 of them
+    // strip need 4 of them, even if the two hold the bytes of the image
     let data = write_dng(&synthetic_rawimage(), |ifd| {
-      ifd.add_tag(TiffCommonTag::StripOffsets, &[8_u32, 200][..]);
-      ifd.add_tag(TiffCommonTag::StripByteCounts, &[128_u32, 128][..]);
+      ifd.add_tag(TiffCommonTag::StripOffsets, &[8_u32, 300][..]);
+      ifd.add_tag(TiffCommonTag::StripByteCounts, &[256_u32, 256][..]);
       ifd.add_tag(TiffCommonTag::RowsPerStrip, 4_u32);
     })?;
     let err = decode_dng(&data).err().map(|err| err.to_string());

@@ -955,6 +955,20 @@ where
     let rows = rows_per_strip.min(height.saturating_sub(strip.saturating_mul(rows_per_strip)));
     dc.data_size(rows, line_width).map(|bytes| bytes as u64)
   })?;
+  // Data of a fixed size that the strips don't hold fails to decompress, so
+  // fail before allocating the image
+  if !dummy && let Some(needed) = dc.data_size(height, line_width) {
+    let available: usize = strips.iter().map(|strip| strip.len()).sum();
+    if available < needed {
+      return Err(decoder_error!(
+        "Strips: an image of {}x{} samples needs {} bytes, but the strips have {} bytes",
+        line_width,
+        height,
+        needed,
+        available
+      ));
+    }
+  }
   // If we have a continous buffer, we can optimize decompression of multiple strips.
   if let Some(src) = cont
     && dc.can_skip_rows()
@@ -1040,13 +1054,29 @@ where
     ));
   }
 
+  let line_width = twidth * cpp;
+  // Data of a fixed size that a tile doesn't hold fails to decompress, so
+  // fail before allocating the image
+  if !dummy
+    && let Some(needed) = dc.data_size(tlength, line_width)
+    && let Some((tile, src)) = tiles_src.iter().enumerate().find(|(_, src)| src.len() < needed)
+  {
+    return Err(decoder_error!(
+      "Tiles: tile {} of {}x{} samples needs {} bytes, but has {} bytes",
+      tile,
+      line_width,
+      tlength,
+      needed,
+      src.len()
+    ));
+  }
+
   let mut pixbuf = alloc_image_typed_ok!(T, decode_samples, decode_height, dummy);
 
   // Each tile decodes into its region of the image
   let view = ImageViewMut::new(&mut pixbuf.data, decode_width, decode_height, cpp);
   let tiles = ImageRegionMut::from(view).split_regions_mut_tiled(Dim2::new(twidth, tlength));
 
-  let line_width = twidth * cpp;
   tiles_src
     .par_iter()
     .zip(tiles)
