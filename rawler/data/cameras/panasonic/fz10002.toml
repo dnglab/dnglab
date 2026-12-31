@@ -2,6 +2,11 @@ make = "Panasonic"
 model = "DC-FZ10002"
 clean_make = "Panasonic"
 clean_model = "DC-FZ1000M2"
+
+model_aliases = [
+  ["DC-FZ1000M2", "DC-FZ1000M2"],
+]
+
 #blackpoint = 0
 whitepoint = 4095
 color_pattern = "GBRG"
