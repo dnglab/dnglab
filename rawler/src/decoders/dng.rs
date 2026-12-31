@@ -1114,6 +1114,38 @@ mod tests {
     Ok(())
   }
 
+  /// Image size of `huge_dng()`, 2^58 pixels, no allocation can hold them
+  const HUGE: u32 = 1 << 29;
+
+  /// A DNG whose raw IFD declares `HUGE`x`HUGE` pixels, but holds the data of
+  /// 16x16 pixels, stored with `compression` in strips (uncompressed) or a tile
+  /// (lossless JPEG)
+  fn huge_dng(compression: DngCompression) -> TestResult<Vec<u8>> {
+    write_dng_with(&synthetic_rawimage(), compression, |ifd| {
+      ifd.add_tag(TiffCommonTag::ImageWidth, HUGE);
+      ifd.add_tag(TiffCommonTag::ImageLength, HUGE);
+      if compression == DngCompression::Lossless {
+        // The lossless JPEG data as an uncompressed tile of the image size
+        ifd.add_tag(TiffCommonTag::Compression, 1_u16);
+        ifd.add_tag(TiffCommonTag::TileWidth, HUGE);
+        ifd.add_tag(TiffCommonTag::TileLength, HUGE);
+      }
+    })
+  }
+
+  /// A dummy decode reads the size of an image without allocating its pixels
+  #[test]
+  fn dummy_decode_allocates_no_pixels() -> TestResult {
+    for compression in [DngCompression::Uncompressed, DngCompression::Lossless] {
+      let data = huge_dng(compression)?;
+      let source = RawSource::new_from_slice(&data);
+      let decoder = crate::get_decoder(&source)?;
+      let dummy = decoder.raw_image(&source, &RawDecodeParams::default(), true)?;
+      assert_eq!((dummy.width, dummy.height), (HUGE as usize, HUGE as usize), "{:?}", compression);
+    }
+    Ok(())
+  }
+
   #[test]
   fn invalid_samples_and_bits_are_an_error() -> TestResult {
     let data = write_dng(&synthetic_rawimage(), |ifd| ifd.add_tag(TiffCommonTag::SamplesPerPixel, 0_u16))?;

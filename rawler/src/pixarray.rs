@@ -72,8 +72,11 @@ where
     }
   }
 
+  /// An image of `width` × `height` samples without pixel data, for decoding
+  /// in dummy mode. Its data is empty and doesn't reserve memory, so the size
+  /// of an image can be read without allocating it.
   pub fn new_uninit(width: usize, height: usize) -> Self {
-    let data = Vec::with_capacity(width * height);
+    let data = Vec::new();
     Self {
       data,
       width,
@@ -1936,6 +1939,13 @@ mod tests {
     let cropped = rgb.crop(area);
     assert_eq!((cropped.width, cropped.height), (2, 2));
     assert_eq!(cropped.data, [5, 6, 9, 10].map(|i| [i, i + 100, i + 200]));
+  }
+
+  #[test]
+  fn uninit_reserves_no_memory() {
+    // A size no allocation could hold
+    let uninit = PixU16::new_uninit(1 << 30, 1 << 30);
+    assert_eq!((uninit.dim(), uninit.data.capacity()), (Dim2::new(1 << 30, 1 << 30), 0));
   }
 
   #[test]
