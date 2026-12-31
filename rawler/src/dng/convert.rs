@@ -403,6 +403,7 @@ where
   let raw_params = RawDecodeParams {
     image_index: params.index,
     verify_digest: params.verify_digest,
+    ..Default::default()
   };
   validate_image_index(decoder.as_ref(), &raw_params)?;
   let mut rawimage = decoder.raw_image(rawfile, &raw_params, false)?;

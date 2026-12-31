@@ -50,6 +50,7 @@ use crate::imgop::Dim2;
 use crate::imgop::Point;
 use crate::imgop::Rect;
 use crate::lens::LensDescription;
+use crate::limits::{Limits, check_alloc};
 use crate::pixarray::ImageRegionMut;
 use crate::pixarray::ImageViewMut;
 use crate::pixarray::Pix2D;
@@ -164,6 +165,8 @@ pub struct RawDecodeParams {
   /// Check the raw image digest of DNG files while decoding the raw image,
   /// a mismatch is an error
   pub verify_digest: bool,
+  /// Limits of the image buffers, none by default
+  pub limits: Limits,
 }
 
 /// Check that `params.image_index` selects an image the file actually contains.
@@ -410,6 +413,69 @@ pub trait Decoder: Send {
   }
 
   fn format_hint(&self) -> FormatHint;
+}
+
+/// A decoder that applies the [`Limits`] of the [`RawDecodeParams`] to the
+/// decoder of a format
+///
+/// It must forward every method of [`Decoder`], also those with a default
+/// implementation.
+struct LimitedDecoder<'a>(Box<dyn Decoder + 'a>);
+
+impl Decoder for LimitedDecoder<'_> {
+  fn raw_image(&self, file: &RawSource, params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+    let limits = &params.limits;
+    limits.scope(|| {
+      // The size of the image, before its pixels are allocated
+      if limits.max_pixels.is_some() && !dummy {
+        let image = self.0.raw_image(file, params, true)?;
+        limits.check_pixels(image.width, image.height)?;
+      }
+      let image = self.0.raw_image(file, params, dummy)?;
+      limits.check_pixels(image.width, image.height)?;
+      Ok(image)
+    })
+  }
+
+  fn check_supported(&self) -> Result<()> {
+    self.0.check_supported()
+  }
+
+  fn raw_image_count(&self) -> Result<usize> {
+    self.0.raw_image_count()
+  }
+
+  fn raw_metadata(&self, file: &RawSource, params: &RawDecodeParams) -> Result<RawMetadata> {
+    params.limits.scope(|| self.0.raw_metadata(file, params))
+  }
+
+  fn xpacket(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {
+    params.limits.scope(|| self.0.xpacket(file, params))
+  }
+
+  fn thumbnail_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    params.limits.scope(|| self.0.thumbnail_image(file, params))
+  }
+
+  fn full_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    params.limits.scope(|| self.0.full_image(file, params))
+  }
+
+  fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
+    params.limits.scope(|| self.0.preview_image(file, params))
+  }
+
+  fn format_dump(&self) -> FormatDump {
+    self.0.format_dump()
+  }
+
+  fn ifd(&self, file: &RawSource, params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
+    params.limits.scope(|| self.0.ifd(file, params, wk_ifd))
+  }
+
+  fn format_hint(&self) -> FormatHint {
+    self.0.format_hint()
+  }
 }
 
 /// Possible orientations of an image
@@ -955,6 +1021,23 @@ where
     let rows = rows_per_strip.min(height.saturating_sub(strip.saturating_mul(rows_per_strip)));
     dc.data_size(rows, line_width).map(|bytes| bytes as u64)
   })?;
+  // Data of a fixed size that the strips don't hold fails to decompress, so
+  // fail before allocating the image
+  if !dummy && let Some(needed) = dc.data_size(height, line_width) {
+    let available: usize = strips.iter().map(|strip| strip.len()).sum();
+    if available < needed {
+      return Err(decoder_error!(
+        "Strips: an image of {}x{} samples needs {} bytes, but the strips have {} bytes",
+        line_width,
+        height,
+        needed,
+        available
+      ));
+    }
+  }
+  if !dummy {
+    check_alloc::<T>(line_width, height)?;
+  }
   // If we have a continous buffer, we can optimize decompression of multiple strips.
   if let Some(src) = cont
     && dc.can_skip_rows()
@@ -1040,13 +1123,32 @@ where
     ));
   }
 
+  let line_width = twidth * cpp;
+  // Data of a fixed size that a tile doesn't hold fails to decompress, so
+  // fail before allocating the image
+  if !dummy
+    && let Some(needed) = dc.data_size(tlength, line_width)
+    && let Some((tile, src)) = tiles_src.iter().enumerate().find(|(_, src)| src.len() < needed)
+  {
+    return Err(decoder_error!(
+      "Tiles: tile {} of {}x{} samples needs {} bytes, but has {} bytes",
+      tile,
+      line_width,
+      tlength,
+      needed,
+      src.len()
+    ));
+  }
+
+  if !dummy {
+    check_alloc::<T>(decode_samples, decode_height)?;
+  }
   let mut pixbuf = alloc_image_typed_ok!(T, decode_samples, decode_height, dummy);
 
   // Each tile decodes into its region of the image
   let view = ImageViewMut::new(&mut pixbuf.data, decode_width, decode_height, cpp);
   let tiles = ImageRegionMut::from(view).split_regions_mut_tiled(Dim2::new(twidth, tlength));
 
-  let line_width = twidth * cpp;
   tiles_src
     .par_iter()
     .zip(tiles)
@@ -1143,7 +1245,15 @@ impl RawLoader {
   /// is not in the camera database. Metadata, thumbnails and previews can be extracted
   /// from such files, but raw_image() fails with `RawlerError::Unsupported`.
   /// Use [`Decoder::check_supported()`] to test for this upfront.
+  ///
+  /// The decoder applies the [`Limits`] of the [`RawDecodeParams`] it is
+  /// called with.
   pub fn get_decoder<'b>(&'b self, rawfile: &RawSource) -> Result<Box<dyn Decoder + 'b>> {
+    Ok(Box::new(LimitedDecoder(self.get_format_decoder(rawfile)?)))
+  }
+
+  /// The decoder of the format of `rawfile`
+  fn get_format_decoder<'b>(&'b self, rawfile: &RawSource) -> Result<Box<dyn Decoder + 'b>> {
     if mrw::is_mrw(rawfile) {
       let dec = Box::new(mrw::MrwDecoder::new(rawfile, self)?);
       return Ok(dec as Box<dyn Decoder>);

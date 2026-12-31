@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use crate::{
   decompressors::decompress_lines_fn,
   imgop::{Dim2, Point, Rect},
+  limits::{LimitError, try_vec},
 };
 
 pub trait SubPixel: Default + std::fmt::Debug + Clone + Copy + Send + Sync {
@@ -72,8 +73,22 @@ where
     }
   }
 
+  /// Same as [`Self::new`], but a size that overflows or can't be allocated
+  /// is an error instead of an abort
+  pub fn try_new(width: usize, height: usize) -> std::result::Result<Self, LimitError> {
+    Ok(Self {
+      data: try_vec(width, height)?,
+      width,
+      height,
+      initialized: true,
+    })
+  }
+
+  /// An image of `width` × `height` samples without pixel data, for decoding
+  /// in dummy mode. Its data is empty and doesn't reserve memory, so the size
+  /// of an image can be read without allocating it.
   pub fn new_uninit(width: usize, height: usize) -> Self {
-    let data = Vec::with_capacity(width * height);
+    let data = Vec::new();
     Self {
       data,
       width,
@@ -1521,24 +1536,28 @@ macro_rules! alloc_image {
   }};
 }
 
+/// Allocates a [`PixU16`] image, in dummy mode returns `Ok` with an
+/// uninitialized image from the enclosing function. A size that can't be
+/// allocated returns the [`LimitError`] with `?`.
 #[macro_export]
 macro_rules! alloc_image_ok {
   ($width:expr, $height:expr, $dummy: expr) => {{
     if $dummy {
       return Ok($crate::pixarray::PixU16::new_uninit($width, $height));
     } else {
-      $crate::alloc_image_plain!($width, $height, $dummy)
+      $crate::pixarray::PixU16::try_new($width, $height)?
     }
   }};
 }
 
+/// Same as [`alloc_image_ok`] for a [`Pix2D<T>`]
 #[macro_export]
 macro_rules! alloc_image_typed_ok {
   ($T:tt, $width:expr, $height:expr, $dummy: expr) => {{
     if $dummy {
       return Ok($crate::pixarray::Pix2D::<T>::new_uninit($width, $height));
     } else {
-      $crate::alloc_image_plain_typed!($T, $width, $height, $dummy)
+      $crate::pixarray::Pix2D::<T>::try_new($width, $height)?
     }
   }};
 }
@@ -1936,6 +1955,13 @@ mod tests {
     let cropped = rgb.crop(area);
     assert_eq!((cropped.width, cropped.height), (2, 2));
     assert_eq!(cropped.data, [5, 6, 9, 10].map(|i| [i, i + 100, i + 200]));
+  }
+
+  #[test]
+  fn uninit_reserves_no_memory() {
+    // A size no allocation could hold
+    let uninit = PixU16::new_uninit(1 << 30, 1 << 30);
+    assert_eq!((uninit.dim(), uninit.data.capacity()), (Dim2::new(1 << 30, 1 << 30), 0));
   }
 
   #[test]

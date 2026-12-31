@@ -49,6 +49,32 @@ on Linux, `~/Library/Caches/dnglab/rawdb` on macOS and
 `%LOCALAPPDATA%\dnglab\rawdb` on Windows. Downloads keep 5% of the file
 system free.
 
+## Limits
+
+The decoders allocate the image of the size a file declares. A size that
+can't be allocated is a `RawlerError::Limit` error. To refuse images larger
+than an application wants to process before they are allocated, set
+`Limits` in `RawDecodeParams`; there are none by default:
+
+```rust,ignore
+use rawler::decoders::RawDecodeParams;
+use rawler::limits::Limits;
+
+let params = RawDecodeParams {
+  limits: Limits::default().with_max_pixels(1 << 28).with_max_alloc_bytes(2 << 30),
+  ..Default::default()
+};
+let decoder = rawler::get_decoder(&rawfile)?;
+// The size of the raw image, without allocating its pixels
+let size = decoder.raw_image(&rawfile, &params, true)?;
+let image = decoder.raw_image(&rawfile, &params, false)?;
+```
+
+See [A note about processing of untrusted files][untrusted] in the dnglab
+README: the limits are no protection against every malformed file.
+
+[untrusted]: https://github.com/dnglab/dnglab#a-note-about-processing-of-untrusted-files
+
 ## Testing
 
 `cargo test` runs the tests that need no sample files. The `rawdb-tests`

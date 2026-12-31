@@ -1018,7 +1018,6 @@ mod tests {
   use std::io::Cursor;
 
   use super::DngDecoder;
-  use crate::RawImage;
   use crate::camera_profile::{
     CameraCalibration, CameraProfile, DefaultBlackRender, GainData, GainTableMap, IlluminantData, ProfileDynamicRange, ProfileEmbedPolicy, RgbTable, RgbTables,
     TableData,
@@ -1036,11 +1035,13 @@ mod tests {
   use crate::formats::tiff::Value;
   use crate::formats::tiff::{DirectoryWriter, GenericTiffReader};
   use crate::imgop::{Dim2, Point, Rect};
+  use crate::limits::{LimitError, Limits};
   use crate::mask::{MaskImage, SemanticMask};
   use crate::pixarray::PixU16;
   use crate::rawimage::{BlackLevel, CFAConfig, ColorimetricReference, RawImageData, RawPhotometricInterpretation, WhiteLevel};
   use crate::rawsource::RawSource;
   use crate::tags::{DngTag, TiffCommonTag};
+  use crate::{RawImage, RawlerError};
 
   type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -1114,6 +1115,116 @@ mod tests {
     Ok(())
   }
 
+  /// Image size of `huge_dng()`, 2^58 pixels, no allocation can hold them
+  const HUGE: u32 = 1 << 29;
+
+  /// A DNG whose raw IFD declares `HUGE`x`HUGE` pixels, but holds the data of
+  /// 16x16 pixels, stored with `compression` in strips (uncompressed) or a tile
+  /// (lossless JPEG)
+  fn huge_dng(compression: DngCompression) -> TestResult<Vec<u8>> {
+    write_dng_with(&synthetic_rawimage(), compression, |ifd| {
+      ifd.add_tag(TiffCommonTag::ImageWidth, HUGE);
+      ifd.add_tag(TiffCommonTag::ImageLength, HUGE);
+      if compression == DngCompression::Lossless {
+        // The lossless JPEG data as an uncompressed tile of the image size
+        ifd.add_tag(TiffCommonTag::Compression, 1_u16);
+        ifd.add_tag(TiffCommonTag::TileWidth, HUGE);
+        ifd.add_tag(TiffCommonTag::TileLength, HUGE);
+      }
+    })
+  }
+
+  /// A dummy decode reads the size of an image without allocating its pixels
+  #[test]
+  fn dummy_decode_allocates_no_pixels() -> TestResult {
+    for compression in [DngCompression::Uncompressed, DngCompression::Lossless] {
+      let data = huge_dng(compression)?;
+      let source = RawSource::new_from_slice(&data);
+      let decoder = crate::get_decoder(&source)?;
+      let dummy = decoder.raw_image(&source, &RawDecodeParams::default(), true)?;
+      assert_eq!((dummy.width, dummy.height), (HUGE as usize, HUGE as usize), "{:?}", compression);
+    }
+    Ok(())
+  }
+
+  /// Uncompressed strips and tiles must hold the data of the image, which is
+  /// checked before the image is allocated
+  #[test]
+  fn missing_uncompressed_data_is_an_error() -> TestResult {
+    for (compression, expected) in [(DngCompression::Uncompressed, "the strips have"), (DngCompression::Lossless, "tile 0 of")] {
+      let err = decode_dng(&huge_dng(compression)?).err().map(|err| err.to_string());
+      assert!(err.as_ref().is_some_and(|err| err.contains(expected)), "{:?}", err);
+    }
+    Ok(())
+  }
+
+  /// Compressed data has no fixed size, an image that can't be allocated is
+  /// an error, not an abort
+  #[test]
+  fn image_that_cant_be_allocated_is_an_error() -> TestResult {
+    let data = write_dng_with(&synthetic_rawimage(), DngCompression::Lossless, |ifd| {
+      for tag in [
+        TiffCommonTag::ImageWidth,
+        TiffCommonTag::ImageLength,
+        TiffCommonTag::TileWidth,
+        TiffCommonTag::TileLength,
+      ] {
+        ifd.add_tag(tag, HUGE);
+      }
+    })?;
+    let err = decode_dng(&data).err().and_then(|err| err.downcast::<RawlerError>().ok());
+    assert!(matches!(err.as_deref(), Some(RawlerError::Limit(LimitError::OutOfMemory { .. }))), "{:?}", err);
+    Ok(())
+  }
+
+  /// Decodes `data` with `limits`, the limit error if there is one
+  fn decode_with_limits(data: &[u8], limits: Limits, dummy: bool) -> TestResult<std::result::Result<RawImage, LimitError>> {
+    let source = RawSource::new_from_slice(data);
+    let decoder = crate::get_decoder(&source)?;
+    let params = RawDecodeParams { limits, ..Default::default() };
+    match decoder.raw_image(&source, &params, dummy) {
+      Ok(image) => Ok(Ok(image)),
+      Err(RawlerError::Limit(err)) => Ok(Err(err)),
+      Err(err) => Err(err.into()),
+    }
+  }
+
+  #[test]
+  fn pixel_limit_is_checked_before_decoding() -> TestResult {
+    let data = write_dng(&synthetic_rawimage(), |_| {})?;
+    for dummy in [false, true] {
+      assert!(decode_with_limits(&data, Limits::default().with_max_pixels(16 * 16), dummy)?.is_ok());
+      let err = decode_with_limits(&data, Limits::default().with_max_pixels(16 * 16 - 1), dummy)?.err();
+      assert_eq!(
+        err,
+        Some(LimitError::Pixels {
+          width: 16,
+          height: 16,
+          limit: 255
+        })
+      );
+    }
+    // The size of an image whose data is missing
+    let err = decode_with_limits(&huge_dng(DngCompression::Uncompressed)?, Limits::default().with_max_pixels(1 << 28), false)?.err();
+    assert!(matches!(err, Some(LimitError::Pixels { .. })), "{:?}", err);
+    Ok(())
+  }
+
+  #[test]
+  fn alloc_limit_applies_to_image_buffers() -> TestResult {
+    // 16x16 samples of 2 bytes in strips (uncompressed), and in a tile of
+    // 256x256 samples (lossless JPEG)
+    for (compression, bytes) in [(DngCompression::Uncompressed, 512), (DngCompression::Lossless, 256 * 256 * 2)] {
+      let data = write_dng_with(&synthetic_rawimage(), compression, |_| {})?;
+      assert!(decode_with_limits(&data, Limits::default().with_max_alloc_bytes(bytes), false)?.is_ok());
+      let err = decode_with_limits(&data, Limits::default().with_max_alloc_bytes(bytes - 1), false)?.err();
+      assert_eq!(err, Some(LimitError::AllocBytes { bytes, limit: bytes - 1 }), "{:?}", compression);
+      // A dummy decode allocates no pixels
+      assert!(decode_with_limits(&data, Limits::default().with_max_alloc_bytes(0), true)?.is_ok());
+    }
+    Ok(())
+  }
+
   #[test]
   fn invalid_samples_and_bits_are_an_error() -> TestResult {
     let data = write_dng(&synthetic_rawimage(), |ifd| ifd.add_tag(TiffCommonTag::SamplesPerPixel, 0_u16))?;
@@ -1149,10 +1260,10 @@ mod tests {
     let err = decode_dng(&data).err().map(|err| err.to_string());
     assert!(err.as_ref().is_some_and(|err| err.contains("0 rows")), "{:?}", err);
     // Two strips that aren't contiguous are decoded one by one, 4 rows per
-    // strip need 4 of them
+    // strip need 4 of them, even if the two hold the bytes of the image
     let data = write_dng(&synthetic_rawimage(), |ifd| {
-      ifd.add_tag(TiffCommonTag::StripOffsets, &[8_u32, 200][..]);
-      ifd.add_tag(TiffCommonTag::StripByteCounts, &[128_u32, 128][..]);
+      ifd.add_tag(TiffCommonTag::StripOffsets, &[8_u32, 300][..]);
+      ifd.add_tag(TiffCommonTag::StripByteCounts, &[256_u32, 256][..]);
       ifd.add_tag(TiffCommonTag::RowsPerStrip, 4_u32);
     })?;
     let err = decode_dng(&data).err().map(|err| err.to_string());
