@@ -72,6 +72,7 @@ use decoders::RawDecodeParams;
 use decoders::UnsupportedReason;
 use formats::jfif::JfifError;
 use lazy_static::lazy_static;
+use limits::LimitError;
 
 /// Evaluates `$body` if the cargo feature `$feature` is enabled. Otherwise returns
 /// from the enclosing function with a [`RawlerError::FeatureDisabled`] error,
@@ -128,6 +129,7 @@ pub(crate) mod fileutils;
 pub mod formats;
 pub mod imgop;
 pub mod lens;
+pub mod limits;
 pub mod ljpeg92;
 pub mod mask;
 pub mod pixarray;
@@ -234,6 +236,10 @@ pub enum RawlerError {
     #[source]
     context: Option<ErrorSource>,
   },
+
+  /// An image buffer can't be allocated
+  #[error(transparent)]
+  Limit(#[from] LimitError),
 
   /// Any other error, e.g. a failing compression or encoding of an output file
   #[error("{}", with_context(message, context))]

@@ -1018,7 +1018,6 @@ mod tests {
   use std::io::Cursor;
 
   use super::DngDecoder;
-  use crate::RawImage;
   use crate::camera_profile::{
     CameraCalibration, CameraProfile, DefaultBlackRender, GainData, GainTableMap, IlluminantData, ProfileDynamicRange, ProfileEmbedPolicy, RgbTable, RgbTables,
     TableData,
@@ -1036,11 +1035,13 @@ mod tests {
   use crate::formats::tiff::Value;
   use crate::formats::tiff::{DirectoryWriter, GenericTiffReader};
   use crate::imgop::{Dim2, Point, Rect};
+  use crate::limits::LimitError;
   use crate::mask::{MaskImage, SemanticMask};
   use crate::pixarray::PixU16;
   use crate::rawimage::{BlackLevel, CFAConfig, ColorimetricReference, RawImageData, RawPhotometricInterpretation, WhiteLevel};
   use crate::rawsource::RawSource;
   use crate::tags::{DngTag, TiffCommonTag};
+  use crate::{RawImage, RawlerError};
 
   type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -1154,6 +1155,25 @@ mod tests {
       let err = decode_dng(&huge_dng(compression)?).err().map(|err| err.to_string());
       assert!(err.as_ref().is_some_and(|err| err.contains(expected)), "{:?}", err);
     }
+    Ok(())
+  }
+
+  /// Compressed data has no fixed size, an image that can't be allocated is
+  /// an error, not an abort
+  #[test]
+  fn image_that_cant_be_allocated_is_an_error() -> TestResult {
+    let data = write_dng_with(&synthetic_rawimage(), DngCompression::Lossless, |ifd| {
+      for tag in [
+        TiffCommonTag::ImageWidth,
+        TiffCommonTag::ImageLength,
+        TiffCommonTag::TileWidth,
+        TiffCommonTag::TileLength,
+      ] {
+        ifd.add_tag(tag, HUGE);
+      }
+    })?;
+    let err = decode_dng(&data).err().and_then(|err| err.downcast::<RawlerError>().ok());
+    assert!(matches!(err.as_deref(), Some(RawlerError::Limit(LimitError::OutOfMemory { .. }))), "{:?}", err);
     Ok(())
   }
 
