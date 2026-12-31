@@ -627,6 +627,7 @@
 |PENTAX Corporation                  | PENTAX K10D                             | ✅ Yes | all |  |
 |PENTAX Corporation                  | PENTAX K110D                            | ✅ Yes | all |  |
 |Panasonic                           | DC-FZ10002                              | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
+|Panasonic                           | DC-FZ1000M2                             | ✅ Yes | 16:9, 1:1, 3:2, 4:3 |  |
 |Panasonic                           | DC-FZ45                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ80                                 | ✅ Yes | 4:3 |  |
 |Panasonic                           | DC-FZ80D                                | ✅ Yes | 4:3 |  |
