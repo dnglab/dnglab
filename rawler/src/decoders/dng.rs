@@ -1035,7 +1035,7 @@ mod tests {
   use crate::formats::tiff::Value;
   use crate::formats::tiff::{DirectoryWriter, GenericTiffReader};
   use crate::imgop::{Dim2, Point, Rect};
-  use crate::limits::LimitError;
+  use crate::limits::{LimitError, Limits};
   use crate::mask::{MaskImage, SemanticMask};
   use crate::pixarray::PixU16;
   use crate::rawimage::{BlackLevel, CFAConfig, ColorimetricReference, RawImageData, RawPhotometricInterpretation, WhiteLevel};
@@ -1174,6 +1174,54 @@ mod tests {
     })?;
     let err = decode_dng(&data).err().and_then(|err| err.downcast::<RawlerError>().ok());
     assert!(matches!(err.as_deref(), Some(RawlerError::Limit(LimitError::OutOfMemory { .. }))), "{:?}", err);
+    Ok(())
+  }
+
+  /// Decodes `data` with `limits`, the limit error if there is one
+  fn decode_with_limits(data: &[u8], limits: Limits, dummy: bool) -> TestResult<std::result::Result<RawImage, LimitError>> {
+    let source = RawSource::new_from_slice(data);
+    let decoder = crate::get_decoder(&source)?;
+    let params = RawDecodeParams { limits, ..Default::default() };
+    match decoder.raw_image(&source, &params, dummy) {
+      Ok(image) => Ok(Ok(image)),
+      Err(RawlerError::Limit(err)) => Ok(Err(err)),
+      Err(err) => Err(err.into()),
+    }
+  }
+
+  #[test]
+  fn pixel_limit_is_checked_before_decoding() -> TestResult {
+    let data = write_dng(&synthetic_rawimage(), |_| {})?;
+    for dummy in [false, true] {
+      assert!(decode_with_limits(&data, Limits::default().with_max_pixels(16 * 16), dummy)?.is_ok());
+      let err = decode_with_limits(&data, Limits::default().with_max_pixels(16 * 16 - 1), dummy)?.err();
+      assert_eq!(
+        err,
+        Some(LimitError::Pixels {
+          width: 16,
+          height: 16,
+          limit: 255
+        })
+      );
+    }
+    // The size of an image whose data is missing
+    let err = decode_with_limits(&huge_dng(DngCompression::Uncompressed)?, Limits::default().with_max_pixels(1 << 28), false)?.err();
+    assert!(matches!(err, Some(LimitError::Pixels { .. })), "{:?}", err);
+    Ok(())
+  }
+
+  #[test]
+  fn alloc_limit_applies_to_image_buffers() -> TestResult {
+    // 16x16 samples of 2 bytes in strips (uncompressed), and in a tile of
+    // 256x256 samples (lossless JPEG)
+    for (compression, bytes) in [(DngCompression::Uncompressed, 512), (DngCompression::Lossless, 256 * 256 * 2)] {
+      let data = write_dng_with(&synthetic_rawimage(), compression, |_| {})?;
+      assert!(decode_with_limits(&data, Limits::default().with_max_alloc_bytes(bytes), false)?.is_ok());
+      let err = decode_with_limits(&data, Limits::default().with_max_alloc_bytes(bytes - 1), false)?.err();
+      assert_eq!(err, Some(LimitError::AllocBytes { bytes, limit: bytes - 1 }), "{:?}", compression);
+      // A dummy decode allocates no pixels
+      assert!(decode_with_limits(&data, Limits::default().with_max_alloc_bytes(0), true)?.is_ok());
+    }
     Ok(())
   }
 

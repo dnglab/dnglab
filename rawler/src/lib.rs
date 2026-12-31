@@ -237,7 +237,8 @@ pub enum RawlerError {
     context: Option<ErrorSource>,
   },
 
-  /// An image buffer can't be allocated
+  /// An image exceeds the [`limits::Limits`] of the decode, or its buffer
+  /// can't be allocated
   #[error(transparent)]
   Limit(#[from] LimitError),
 
